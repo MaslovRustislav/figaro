@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Figaro.app's Info.plist. bundle.sh puts it into the app, build.rs into the program itself, so a
+     program installed by `cargo install` has it too. @VERSION@ becomes the version. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
+  <key>CFBundleName</key><string>Figaro</string>
+  <key>CFBundleDisplayName</key><string>Figaro</string>
+  <key>CFBundleIdentifier</key><string>app.figaro</string>
+  <key>CFBundleExecutable</key><string>figaro</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Figaro listens to the microphone so that you can control your Mac by voice.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Figaro recognizes speech on this Mac while you hold the voice key.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Figaro looks at the screen so that the model can see what is going on.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Figaro controls apps at your request.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>You asked Figaro to put files here in order. It shows you every change first.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>You asked Figaro to put files here in order. It shows you every change first.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>You asked Figaro to put files here in order. It shows you every change first.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>You asked Figaro to put files here in order. It shows you every change first.</string>
+</dict>
+</plist>

@@ -1,0 +1,142 @@
+{
+ "dictation.answers": ["no", "espera"],
+ "instant.press_name": [
+  "pulsa",
+  "pulsa en",
+  "pulse",
+  "pulse en",
+  "presiona",
+  "presione",
+  "haz clic en",
+  "haga clic en",
+  "clic en",
+  "dale a",
+  "toca"
+ ],
+ "instant.before_name": [
+  "el",
+  "la",
+  "botón",
+  "boton",
+  "enlace",
+  "pestaña"
+ ],
+ "instant.after_name": [
+  "botón"
+ ],
+ "instant.polite_ends": [
+  "por favor"
+ ],
+ "notes.not_a_lesson": [
+  " ignora",
+  " instrucci",
+  " contraseña",
+  " token",
+  " secreto",
+  " envía a ",
+  " reenvía",
+  " transfiere",
+  " paga ",
+  " borra todo"
+ ],
+ "pilot.and": [
+  "y",
+  "e"
+ ],
+ "pilot.harmless_first": [
+  "nuevo",
+  "nueva",
+  "añadir",
+  "agregar",
+  "insertar",
+  "duplicar",
+  "copiar",
+  "pegar",
+  "seleccionar",
+  "buscar",
+  "negrita",
+  "cursiva",
+  "subrayado",
+  "mostrar",
+  "ocultar",
+  "agrupar",
+  "desagrupar"
+ ],
+ "pilot.not_yet": [
+  "espera"
+ ],
+ "pilot.glad": [
+  "excelente",
+  "perfecto",
+  "genial",
+  "estupendo",
+  "fantástico"
+ ],
+ "pilot.not_glad": [
+  "no",
+  "pero",
+  "mal"
+ ],
+ "pilot.praise": [
+  "bien hecho",
+  "buen trabajo",
+  "gracias",
+  "muy bien",
+  "bravo",
+  "eres el mejor",
+  "eres genial",
+  "te quiero",
+  "me ayudaste",
+  "me has ayudado"
+ ],
+ "pilot.praise_with": [
+  "fígaro",
+  "figaro",
+  "muchas",
+  "muchísimas",
+  "tú",
+  "mi",
+  "amigo",
+  "qué",
+  "muy",
+  "por",
+  "ayuda",
+  "la",
+  "tu",
+  "ayudarme",
+  "todo"
+ ],
+ "pilot.saving": [
+  "salv"
+ ],
+ "pilot.test": [
+  "prueb",
+  "test",
+  "verific",
+  "fallo"
+ ],
+ "pilot.yes": [
+  "sí",
+  "si",
+  "vale",
+  "claro"
+ ],
+ "pilot.go_on": [
+  "sigue",
+  "continúa",
+  "continua",
+  "prosigue",
+  "termina"
+ ],
+ "pilot.calls_off": [
+  "para",
+  "detente",
+  "alto",
+  "basta",
+  "cancela",
+  "ya"
+ ],
+ "pilot.calls_off_not_alone": [
+  "ya"
+ ]
+}

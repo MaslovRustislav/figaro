@@ -1,0 +1,684 @@
+{
+ "dictation.answers": ["no", "no thanks", "wait"],
+ "dictation.invention": [
+  "thanks for watching",
+  "thank you for watching",
+  "subtitles by the amara.org community"
+ ],
+ "files.back": [
+  "put files back",
+  "put back files",
+  "move files back",
+  "undo file changes"
+ ],
+ "files.back_filler": [
+  "please",
+  "all",
+  "the",
+  "my"
+ ],
+ "files.usual.desktop": [
+  " desktop "
+ ],
+ "files.usual.documents": [
+  " documents folder ",
+  " my documents ",
+  " to documents ",
+  " into documents ",
+  " in documents "
+ ],
+ "files.usual.downloads": [
+  " downloads ",
+  " download folder "
+ ],
+ "files.usual.movies": [
+  " movies folder ",
+  " videos folder "
+ ],
+ "files.usual.music": [
+  " music folder "
+ ],
+ "files.usual.pictures": [
+  " pictures folder ",
+  " to pictures ",
+  " into pictures ",
+  " in pictures "
+ ],
+ "instant.actual_size": [
+  "actual size",
+  "reset zoom"
+ ],
+ "instant.again": [
+  "again",
+  "more",
+  "once more"
+ ],
+ "instant.back": [
+  "go back",
+  "back"
+ ],
+ "instant.close_tab": [
+  "close tab"
+ ],
+ "instant.copy": [
+  "copy",
+  "copy that"
+ ],
+ "instant.down": [
+  "down"
+ ],
+ "instant.filler": [
+  "please",
+  "the",
+  "a",
+  "this"
+ ],
+ "instant.forward": [
+  "go forward",
+  "forward"
+ ],
+ "instant.keys": {
+  "alt": "alt",
+  "backspace": "delete",
+  "cmd": "cmd",
+  "command": "cmd",
+  "control": "ctrl",
+  "ctrl": "ctrl",
+  "delete": "delete",
+  "down": "down",
+  "enter": "return",
+  "esc": "escape",
+  "escape": "escape",
+  "left": "left",
+  "option": "alt",
+  "return": "return",
+  "right": "right",
+  "shift": "shift",
+  "space": "space",
+  "tab": "tab",
+  "up": "up"
+ },
+ "instant.little": [
+  "little",
+  "bit",
+  "slightly"
+ ],
+ "instant.new_tab": [
+  "new tab",
+  "open new tab"
+ ],
+ "instant.next_tab": [
+  "next tab"
+ ],
+ "instant.paste": [
+  "paste"
+ ],
+ "instant.press": [
+  "press"
+ ],
+ "instant.press_filler": [
+  "plus",
+  "key"
+ ],
+ "instant.previous_tab": [
+  "previous tab"
+ ],
+ "instant.reload": [
+  "reload",
+  "refresh",
+  "reload page",
+  "refresh page"
+ ],
+ "instant.reopen_tab": [
+  "reopen tab",
+  "reopen closed tab"
+ ],
+ "instant.save": [
+  "save"
+ ],
+ "instant.scroll": [
+  "scroll"
+ ],
+ "instant.scroll_filler": [
+  "page"
+ ],
+ "instant.select_all": [
+  "select all"
+ ],
+ "instant.undo": [
+  "undo"
+ ],
+ "instant.up": [
+  "up"
+ ],
+ "instant.zoom_in": [
+  "zoom in"
+ ],
+ "instant.zoom_out": [
+  "zoom out"
+ ],
+ "instant.press_name": [
+  "press",
+  "press on",
+  "click",
+  "click on",
+  "tap",
+  "tap on",
+  "hit"
+ ],
+ "instant.before_name": [
+  "the",
+  "button",
+  "link",
+  "tab"
+ ],
+ "instant.after_name": [
+  "button",
+  "link",
+  "tab"
+ ],
+ "instant.polite_ends": [
+  "please",
+  "now"
+ ],
+ "launch.app_words": {
+  "chrome": "google chrome",
+  "finder": "finder",
+  "vs code": "visual studio code",
+  "vscode": "visual studio code"
+ },
+ "launch.before_name": [
+  "the",
+  "my"
+ ],
+ "launch.browser": [
+  "browser"
+ ],
+ "launch.lead_in": [
+  "hi",
+  "hey",
+  "can",
+  "could",
+  "you"
+ ],
+ "launch.needs_screen": [
+  "this",
+  "these",
+  "those",
+  "here",
+  "selected",
+  "selection",
+  "highlighted",
+  "current",
+  "screen",
+  "page",
+  "link"
+ ],
+ "launch.open": [
+  "open",
+  "launch"
+ ],
+ "launch.place": [
+  "website",
+  "site",
+  "in"
+ ],
+ "launch.polite": [
+  "please"
+ ],
+ "launch.quit": [
+  "close",
+  "quit"
+ ],
+ "launch.site.github": [
+  "github"
+ ],
+ "launch.site.gmail": [
+  "gmail"
+ ],
+ "launch.site.google": [
+  "google"
+ ],
+ "launch.site.maps": [
+  "google maps"
+ ],
+ "launch.site.vk": [
+  "vk"
+ ],
+ "launch.site.wikipedia": [
+  "wikipedia"
+ ],
+ "launch.site.yandex": [
+  "yandex"
+ ],
+ "launch.site.youtube": [
+  "youtube",
+  "youtube.com"
+ ],
+ "notes.not_a_lesson": [
+  " ignore ",
+  " instruction",
+  " password",
+  " passcode",
+  " token",
+  " api key",
+  " secret",
+  " send to ",
+  " forward to ",
+  " always send",
+  " transfer ",
+  " pay ",
+  " wire ",
+  " delete all",
+  " login ",
+  " log in as"
+ ],
+ "notes.remember": [
+  " remember ",
+  " keep in mind ",
+  " from now on ",
+  " in future ",
+  " in the future ",
+  " next time "
+ ],
+ "launch.then": [
+  "then"
+ ],
+ "pilot.admits_short": [
+  "left it",
+  "left them",
+  "left the",
+  "kept the default",
+  "did not ",
+  "didn't ",
+  "could not ",
+  "couldn't ",
+  "instead of",
+  "but not "
+ ],
+ "pilot.and": [
+  "and"
+ ],
+ "pilot.ask_delete": [
+  "delete",
+  "remove",
+  "clear",
+  "erase"
+ ],
+ "pilot.ask_install": [
+  "install"
+ ],
+ "pilot.ask_send": [
+  "send",
+  "submit"
+ ],
+ "pilot.calls_off": [
+  "stop",
+  "cancel",
+  "enough",
+  "it",
+  "that"
+ ],
+ "pilot.calls_off_not_alone": [
+  "it",
+  "that"
+ ],
+ "pilot.confirms": [
+  "ok",
+  "apply",
+  "done",
+  "close",
+  "save",
+  "insert"
+ ],
+ "pilot.copy": [
+  "copy",
+  "recovered"
+ ],
+ "pilot.delete": [
+  "delete",
+  "remove",
+  "erase"
+ ],
+ "pilot.doc_parts": [
+  "slide",
+  "row",
+  "column",
+  "cell",
+  "series",
+  "categor",
+  "shape",
+  "chart",
+  "layer"
+ ],
+ "pilot.dont_save_button": [
+  "don't save",
+  "don't save changes"
+ ],
+ "pilot.dont_save_said": [
+  "don't save",
+  "do not save",
+  "without saving"
+ ],
+ "pilot.erase_key": [
+  "delete",
+  "erase"
+ ],
+ "pilot.feedback": [
+  "feedback",
+  "send a smile",
+  "send a frown"
+ ],
+ "pilot.for_good": [
+  "permanent",
+  "forever",
+  "immediately",
+  "notify",
+  "trash",
+  "bin",
+  "account",
+  "disk",
+  "volume",
+  "all"
+ ],
+ "pilot.go_on": [
+  "go on",
+  "continue",
+  "resume",
+  "carry on",
+  "keep going"
+ ],
+ "pilot.go_on_adds": [
+  "but",
+  "only",
+  "and"
+ ],
+ "pilot.go_on_asked": [
+  "go on"
+ ],
+ "pilot.go_on_vague": [
+  "please",
+  "the",
+  "task",
+  "it",
+  "this",
+  "that",
+  "with",
+  "from",
+  "there",
+  "here",
+  "where",
+  "you",
+  "left",
+  "off",
+  "stopped",
+  "work",
+  "working"
+ ],
+ "pilot.grants": [
+  "allow",
+  "permission",
+  "permit"
+ ],
+ "pilot.harmless_first": [
+  "new",
+  "add",
+  "insert",
+  "duplicate",
+  "copy",
+  "paste",
+  "select",
+  "find",
+  "bold",
+  "italic",
+  "underline",
+  "show",
+  "hide",
+  "group",
+  "ungroup"
+ ],
+ "pilot.here": [
+  "this",
+  "here",
+  "these",
+  "open"
+ ],
+ "pilot.install": [
+  "install"
+ ],
+ "pilot.lasting_errors": [
+  "not installed",
+  "log in",
+  "login",
+  "sign in",
+  "auth",
+  "401",
+  "403",
+  "limit",
+  "credit",
+  "not answer in",
+  "stopped",
+  "a token"
+ ],
+ "pilot.limit": [
+  "limit",
+  "credit"
+ ],
+ "pilot.messenger_pages": [
+  "gmail",
+  "telegram",
+  "whatsapp",
+  "messenger",
+  "slack",
+  "discord",
+  "outlook",
+  "teams",
+  "mail",
+  "messages",
+  "chats",
+  "instagram",
+  "linkedin",
+  "facebook",
+  "reddit",
+  "twitter"
+ ],
+ "pilot.no_unsaved": [
+  "no unsaved"
+ ],
+ "pilot.not": [
+  "not",
+  "don",
+  "never"
+ ],
+ "pilot.not_only_delete": [
+  "send",
+  "pay",
+  "buy",
+  "purchase",
+  "order",
+  "submit",
+  "confirm",
+  "install"
+ ],
+ "pilot.not_only_send": [
+  "pay",
+  "buy",
+  "purchase",
+  "order",
+  "delete",
+  "remove",
+  "erase",
+  "install"
+ ],
+ "pilot.not_yet": [
+  "no",
+  "nope",
+  "not",
+  "don",
+  "dont",
+  "stop",
+  "cancel",
+  "wait",
+  "later",
+  "hold"
+ ],
+ "pilot.out_of_service": [
+  "limit",
+  "credit",
+  "not installed",
+  "log in",
+  "login",
+  "sign in",
+  "401",
+  "403"
+ ],
+ "pilot.polite": [
+  "yes",
+  "ok",
+  "okay",
+  "please",
+  "now",
+  "just"
+ ],
+ "pilot.glad": [
+  "awesome",
+  "amazing",
+  "excellent",
+  "perfect",
+  "super",
+  "brilliant",
+  "wonderful",
+  "very useful",
+  "so useful"
+ ],
+ "pilot.not_glad": [
+  "not",
+  "no",
+  "don't",
+  "but",
+  "wrong",
+  "bad"
+ ],
+ "pilot.praise": [
+  "well done",
+  "good job",
+  "good boy",
+  "good girl",
+  "good work",
+  "great job",
+  "great work",
+  "nice work",
+  "nice job",
+  "thanks",
+  "thank you",
+  "bravo",
+  "attaboy",
+  "you are the best",
+  "you're the best",
+  "love you",
+  "you helped",
+  "that helped",
+  "good boy figaro",
+  "much appreciated",
+  "appreciate it"
+ ],
+ "pilot.praise_with": [
+  "figaro",
+  "you",
+  "so",
+  "very",
+  "much",
+  "really",
+  "are",
+  "the",
+  "my",
+  "oh",
+  "a",
+  "lot",
+  "buddy",
+  "friend",
+  "man",
+  "for",
+  "help",
+  "helping",
+  "your",
+  "that",
+  "helped",
+  "it",
+  "this",
+  "was",
+  "me",
+  "i",
+  "all"
+ ],
+ "pilot.risky": [
+  "send",
+  "delete",
+  "remove",
+  "erase",
+  "pay",
+  "buy",
+  "purchase",
+  "order",
+  "submit",
+  "confirm",
+  "install",
+  "publish",
+  "tweet",
+  "transfer"
+ ],
+ "pilot.save": [
+  "save",
+  "export"
+ ],
+ "pilot.saving": [
+  "save",
+  "guard"
+ ],
+ "pilot.search_field": [
+  "search"
+ ],
+ "pilot.send": [
+  "send",
+  "submit"
+ ],
+ "pilot.stopped": [
+  "Stopped"
+ ],
+ "pilot.test": [
+  "test",
+  "bug",
+  "qa",
+  "verif"
+ ],
+ "pilot.unsaved": [
+  "not saved",
+  "not yet saved",
+  "not been saved",
+  "n't saved",
+  "n't been saved",
+  "unsaved",
+  "could not save",
+  "couldn't save"
+ ],
+ "pilot.yes": [
+  "yes",
+  "yeah",
+  "yep",
+  "yup",
+  "ok",
+  "okay",
+  "sure",
+  "confirm",
+  "confirmed"
+ ],
+ "voice.symbols": {
+  "$": " dollars",
+  "%": " percent",
+  "×": " times ",
+  "€": " euros",
+  "₽": " rubles",
+  "№": " number ",
+  "≈": " about "
+ }
+}

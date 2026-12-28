@@ -1,0 +1,120 @@
+# Figaro models on one NVIDIA GPU, behind a token-checked gateway.
+# Setup and the protocol: README.md. Models, links and memory: models.md.
+name: figaro-gpu
+
+x-vllm: &vllm
+  image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.35.0}
+  restart: unless-stopped
+  networks: [models]
+  ipc: host
+  volumes:
+    - ${HF_CACHE:-./data/hf}:/root/.cache/huggingface
+  environment:
+    # weights are fetched once by scripts/fetch-models.sh; the servers never go online
+    HF_HUB_OFFLINE: "1"
+  deploy:
+    resources:
+      reservations:
+        devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+  healthcheck:
+    test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 30s
+    timeout: 5s
+    start_period: 600s
+
+services:
+  holo:
+    <<: *vllm
+    command:
+      - --model=${HOLO_REPO:-Hcompany/Holo-3.1-9B}
+      - --revision=${HOLO_REVISION:-bcd6a36af9f100f57cba28e2bf6481ac3feedf33}
+      - --served-model-name=holo
+      - --gpu-memory-utilization=${HOLO_GPU_SHARE:-0.7}
+      - --max-model-len=16384
+      - --max-num-seqs=8
+      - --limit-mm-per-prompt={"image":1}
+
+  whisper:
+    <<: *vllm
+    depends_on:
+      holo: {condition: service_healthy}
+    command:
+      - --model=${WHISPER_REPO:-openai/whisper-large-v3-turbo}
+      - --revision=${WHISPER_REVISION:-41f01f3fe87f28c78e2fbf8b568835947dd65ed9}
+      - --served-model-name=whisper
+      - --gpu-memory-utilization=${WHISPER_GPU_SHARE:-0.12}
+      - --max-num-seqs=4
+
+  # voice replies (optional): COMPOSE_PROFILES=voice; weights in EXTRA_MODELS (models.md)
+  voice:
+    build:
+      context: ./voice
+      args:
+        VLLM_IMAGE: ${VLLM_IMAGE:-vllm/vllm-openai:v0.35.0}
+    profiles: [voice]
+    restart: unless-stopped
+    networks: [models]
+    volumes:
+      - ${HF_CACHE:-./data/hf}:/root/.cache/huggingface
+    environment:
+      HF_HUB_OFFLINE: "1"
+      VOICE_ENGINES: ${VOICE_ENGINES:-supertonic,qwen-tts}
+      QWEN_TTS_REPO: ${QWEN_TTS_REPO:-Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice}
+      QWEN_TTS_REVISION: ${QWEN_TTS_REVISION:-0c0e3051f131929182e2c023b9537f8b1c68adfe}
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    depends_on:
+      whisper: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 300s
+
+  # downloads the weights once: docker compose --profile fetch run --rm fetch
+  fetch:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.35.0}
+    profiles: [fetch]
+    volumes:
+      - ${HF_CACHE:-./data/hf}:/root/.cache/huggingface
+    environment:
+      # only if a model needs a sign-in; these two do not
+      HF_TOKEN: ${HF_TOKEN:-}
+      MODELS: >-
+        ${HOLO_REPO:-Hcompany/Holo-3.1-9B}@${HOLO_REVISION:-bcd6a36af9f100f57cba28e2bf6481ac3feedf33}
+        ${WHISPER_REPO:-openai/whisper-large-v3-turbo}@${WHISPER_REVISION:-41f01f3fe87f28c78e2fbf8b568835947dd65ed9}
+        ${EXTRA_MODELS:-}
+    entrypoint:
+      - python3
+      - -c
+      - |
+        import os
+        from huggingface_hub import snapshot_download
+        for m in os.environ["MODELS"].split():
+            repo, rev = m.split("@")
+            print("==", repo, rev, flush=True)
+            print(snapshot_download(repo, revision=rev), flush=True)
+
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    networks: [models, edge]
+    environment:
+      GATEWAY_PER_MINUTE: ${GATEWAY_PER_MINUTE:-240}
+    volumes:
+      # the token list (hashes only); a named volume keeps the gateway's own user as owner
+      - gateway-data:/data
+    # for the server itself and SSH tunnels; the internet comes through a proxy (compose.traefik.yaml or compose.caddy.yaml)
+    ports:
+      - "127.0.0.1:${GATEWAY_LOCAL_PORT:-18080}:8080"
+
+volumes:
+  gateway-data: {}
+
+networks:
+  # the model servers: no published ports, no way out
+  models:
+    internal: true
+  edge: {}

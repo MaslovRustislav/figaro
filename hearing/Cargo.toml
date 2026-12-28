@@ -1,0 +1,17 @@
+[package]
+name = "figaro-hear"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Turns speech into text with TinyASR for whoever starts it, over standard input and output"
+publish = false
+
+[dependencies]
+tinyasr = { path = "engine" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[workspace]

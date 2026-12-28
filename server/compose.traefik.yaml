@@ -1,0 +1,22 @@
+# For a server that already runs Traefik with the Docker provider (Coolify does).
+#   docker compose -f compose.yaml -f compose.traefik.yaml up -d
+services:
+  gateway:
+    networks: [models, edge, proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-coolify}
+      traefik.http.routers.figaro-gpu.rule: Host(`${DOMAIN:?set DOMAIN in .env}`)
+      traefik.http.routers.figaro-gpu.entrypoints: https
+      traefik.http.routers.figaro-gpu.tls: "true"
+      traefik.http.routers.figaro-gpu.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.figaro-gpu-http.rule: Host(`${DOMAIN}`)
+      traefik.http.routers.figaro-gpu-http.entrypoints: http
+      traefik.http.routers.figaro-gpu-http.middlewares: figaro-gpu-https
+      traefik.http.middlewares.figaro-gpu-https.redirectscheme.scheme: https
+      traefik.http.services.figaro-gpu.loadbalancer.server.port: "8080"
+
+networks:
+  proxy:
+    name: ${TRAEFIK_NETWORK:-coolify}
+    external: true

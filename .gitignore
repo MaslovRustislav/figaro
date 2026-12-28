@@ -1,0 +1,53 @@
+# Only the source goes into the repository: everything else is ignored.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/NOTICE
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/CODE_OF_CONDUCT.md
+!/CHANGELOG.md
+!/CHANGELOG.ru.md
+!/CLAUDE.md
+!/AGENTS.md
+!/.claude/
+!/.agents/
+!/.github/
+!/scripts/
+!/app/
+!/crates/
+!/hearing/
+!/server/
+
+/app/*
+!/app/src/
+!/app/assets/
+!/app/*.md
+!/app/THIRD_PARTY.txt
+!/app/Cargo.toml
+!/app/Cargo.lock
+!/app/build.rs
+!/app/Info.plist
+!/app/bundle.sh
+!/app/.cargo/
+
+# the server's own settings and data stay on the server
+/server/.env
+/server/data/
+
+# never: builds, signing keys, screenshots
+target/
+dist/
+signing/
+*.keychain-db
+*.png
+!/app/assets/providers/**/*.png
+*.jpg
+.DS_Store
+
+# made by tools, never committed
+__pycache__/
+*.pyc
+/crates/macperm/Cargo.lock

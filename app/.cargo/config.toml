@@ -1,0 +1,12 @@
+# The Windows build links the static C runtime (/MT), so figaro.exe needs no
+# Visual C++ redistributable; every C part has to match (LNK2038, LNK1169).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS the app supports (the same as LSMinimumSystemVersion in bundle.sh).
+# Without it the C++ parts (whisper.cpp) are compiled for the macOS of the build machine.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

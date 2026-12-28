@@ -1,0 +1,233 @@
+{
+ "dictation.answers": ["nu", "așteaptă"],
+ "instant.again": [
+  "încă",
+  "încă o dată"
+ ],
+ "instant.back": [
+  "înapoi"
+ ],
+ "instant.close_tab": [
+  "închide fila"
+ ],
+ "instant.copy": [
+  "copiază"
+ ],
+ "instant.down": [
+  "jos"
+ ],
+ "instant.forward": [
+  "înainte"
+ ],
+ "instant.keys": {
+  "spațiu": "space"
+ },
+ "instant.little": [
+  "puțin"
+ ],
+ "instant.new_tab": [
+  "filă nouă"
+ ],
+ "instant.next_tab": [
+  "fila următoare"
+ ],
+ "instant.paste": [
+  "lipește"
+ ],
+ "instant.press": [
+  "apasă"
+ ],
+ "instant.previous_tab": [
+  "fila anterioară"
+ ],
+ "instant.save": [
+  "salvează"
+ ],
+ "instant.scroll": [
+  "derulează",
+  "derulati",
+  "derulați"
+ ],
+ "instant.scroll_filler": [
+  "pagina",
+  "în"
+ ],
+ "instant.up": [
+  "sus"
+ ],
+ "instant.press_name": [
+  "apasă",
+  "apasă pe",
+  "apasa",
+  "apasa pe",
+  "apăsați",
+  "apăsați pe",
+  "click pe",
+  "dă click pe",
+  "dă clic pe",
+  "fă clic pe",
+  "faceți clic pe"
+ ],
+ "instant.before_name": [
+  "butonul",
+  "linkul",
+  "fila"
+ ],
+ "instant.after_name": [
+  "buton"
+ ],
+ "instant.polite_ends": [
+  "te rog",
+  "vă rog"
+ ],
+ "launch.lead_in": [
+  "poți"
+ ],
+ "launch.needs_screen": [
+  "asta",
+  "acest",
+  "această",
+  "aceasta",
+  "aceste",
+  "acesta",
+  "acestea",
+  "aici",
+  "selectat",
+  "selectată",
+  "selectate",
+  "pagina",
+  "pagină",
+  "ecran",
+  "ecranul",
+  "linkul"
+ ],
+ "launch.open": [
+  "deschide",
+  "deschideți",
+  "pornește",
+  "porneste"
+ ],
+ "launch.polite": [
+  "te",
+  "rog"
+ ],
+ "launch.quit": [
+  "inchide",
+  "închide",
+  "închideți"
+ ],
+ "notes.not_a_lesson": [
+  " ignor",
+  " instrucți",
+  " parol",
+  " token",
+  " secret",
+  " trimite la ",
+  " transferă",
+  " plătește",
+  " șterge tot"
+ ],
+ "launch.then": [
+  "apoi"
+ ],
+ "pilot.and": [
+  "și"
+ ],
+ "pilot.harmless_first": [
+  "nou",
+  "nouă",
+  "adaugă",
+  "adăugare",
+  "inserează",
+  "inserare",
+  "duplicare",
+  "copiază",
+  "copiere",
+  "lipește",
+  "lipire",
+  "selectează",
+  "selectare",
+  "găsire",
+  "aldin",
+  "cursiv",
+  "subliniat",
+  "afișează",
+  "afișare",
+  "ascunde",
+  "ascundere",
+  "grupare"
+ ],
+ "pilot.not_yet": [
+  "nu"
+ ],
+ "pilot.glad": [
+  "super",
+  "perfect",
+  "excelent",
+  "minunat",
+  "grozav"
+ ],
+ "pilot.not_glad": [
+  "nu",
+  "dar",
+  "rău"
+ ],
+ "pilot.praise": [
+  "bravo",
+  "mulțumesc",
+  "multumesc",
+  "mersi",
+  "bună treabă",
+  "treabă bună",
+  "ești cel mai bun",
+  "ești grozav",
+  "te iubesc",
+  "m-ai ajutat",
+  "mi-ai fost de ajutor"
+ ],
+ "pilot.praise_with": [
+  "figaro",
+  "mult",
+  "foarte",
+  "ție",
+  "îți",
+  "prietene",
+  "tu",
+  "pentru",
+  "ajutor",
+  "ajutorul",
+  "că",
+  "tot"
+ ],
+ "pilot.saving": [
+  "salv"
+ ],
+ "pilot.test": [
+  "test",
+  "verific",
+  "bug"
+ ],
+ "pilot.yes": [
+  "da"
+ ],
+ "pilot.go_on": [
+  "continuă",
+  "continua",
+  "mai departe",
+  "termină"
+ ],
+ "pilot.calls_off": [
+  "stop",
+  "oprește",
+  "opreşte",
+  "opreste",
+  "anulează",
+  "anuleaza",
+  "ajunge",
+  "destul",
+  "te"
+ ],
+ "pilot.calls_off_not_alone": [
+  "te"
+ ]
+}

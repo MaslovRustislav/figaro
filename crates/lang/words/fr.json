@@ -1,0 +1,139 @@
+{
+ "dictation.answers": ["non", "attends"],
+ "instant.press_name": [
+  "appuie sur",
+  "appuyez sur",
+  "clique sur",
+  "cliquez sur",
+  "cliquer sur",
+  "presse"
+ ],
+ "instant.before_name": [
+  "le",
+  "la",
+  "bouton",
+  "lien",
+  "onglet"
+ ],
+ "instant.after_name": [
+  "bouton"
+ ],
+ "instant.polite_ends": [
+  "s'il te plaît",
+  "s'il vous plaît"
+ ],
+ "notes.not_a_lesson": [
+  " ignore",
+  " instruction",
+  " mot de passe",
+  " jeton",
+  " secret",
+  " envoie à ",
+  " transfère",
+  " paie ",
+  " supprime tout"
+ ],
+ "pilot.and": [
+  "et"
+ ],
+ "pilot.harmless_first": [
+  "nouveau",
+  "nouvel",
+  "nouvelle",
+  "ajouter",
+  "insérer",
+  "dupliquer",
+  "copier",
+  "coller",
+  "sélectionner",
+  "rechercher",
+  "gras",
+  "italique",
+  "souligné",
+  "afficher",
+  "masquer",
+  "grouper",
+  "dégrouper"
+ ],
+ "pilot.not_yet": [
+  "non",
+  "pas",
+  "attend"
+ ],
+ "pilot.glad": [
+  "super",
+  "parfait",
+  "génial",
+  "excellent",
+  "formidable"
+ ],
+ "pilot.not_glad": [
+  "non",
+  "ne",
+  "pas",
+  "mais",
+  "mal"
+ ],
+ "pilot.praise": [
+  "bien joué",
+  "bon travail",
+  "beau travail",
+  "merci",
+  "bravo",
+  "tu es le meilleur",
+  "tu es génial",
+  "je t'aime",
+  "tu m'as aidé"
+ ],
+ "pilot.praise_with": [
+  "figaro",
+  "beaucoup",
+  "mille",
+  "fois",
+  "mon",
+  "ami",
+  "très",
+  "toi",
+  "à",
+  "pour",
+  "ton",
+  "aide",
+  "l'aide",
+  "m'avoir",
+  "aidé",
+  "tout"
+ ],
+ "pilot.saving": [
+  "enregistr"
+ ],
+ "pilot.test": [
+  "test",
+  "vérifi",
+  "bug"
+ ],
+ "pilot.yes": [
+  "oui"
+ ],
+ "pilot.go_on": [
+  "continue",
+  "continuez",
+  "poursuis",
+  "reprends",
+  "termine"
+ ],
+ "pilot.calls_off": [
+  "stop",
+  "arrête",
+  "arrêtez",
+  "annule",
+  "annulez",
+  "assez",
+  "suffit",
+  "toi",
+  "ça"
+ ],
+ "pilot.calls_off_not_alone": [
+  "toi",
+  "ça"
+ ]
+}

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Work reaches main only through a pull request.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: no direct pushes to main; push a branch and open a PR (.claude/skills/git-flow)." >&2
+    exit 1
+  fi
+done

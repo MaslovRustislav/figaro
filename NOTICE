@@ -1,0 +1,10 @@
+Figaro
+Copyright 2026 The Figaro authors
+
+The package also holds figaro-hear, a separate program under the GNU General Public
+License 3.0 or later, with the TinyASR models under the same licence; its source and
+licence are in the folder hearing.
+
+The window uses Hugeicons (MIT) and the Inter typeface (SIL Open Font License 1.1);
+their licences are in app/assets/licenses. The names and logos of Claude, Codex and
+Ollama belong to their owners and only show who does the thinking.

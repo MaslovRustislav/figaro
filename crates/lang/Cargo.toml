@@ -1,0 +1,17 @@
+[package]
+name = "figaro-lang"
+# the same version as the program: the four crates go to crates.io together
+version = "0.4.35"
+edition = "2021"
+license = "Apache-2.0"
+description = "Figaro's languages: which one it speaks to the person (English, Russian, Spanish, French or Romanian), its translations and the words it listens for."
+repository = "https://github.com/sinups/figaro"
+homepage = "https://figaro.md"
+readme = false
+
+[lib]
+# the code calls it by this name
+name = "lang"
+
+[dependencies]
+serde_json = "1"

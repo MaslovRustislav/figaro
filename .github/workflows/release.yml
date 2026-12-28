@@ -1,0 +1,250 @@
+# Makes a release: the Windows program and the Mac one, signed and checked by Apple, on a page
+# of their own under Releases, with the text from CHANGELOG.md.
+#
+# It starts by itself when a version that has no release yet reaches main
+# (scripts/changelog.sh X, merged by a pull request). The Mac part waits for a maintainer's
+# yes: the environment “release” holds the certificate and Apple's key, and only main gets them.
+# Turned on by the repository variable RELEASE_FROM_CI=true; app/README.md, “Releases”, lists
+# the secrets.
+#
+# Started by hand (Actions → Release → Run workflow) it only builds the Windows files, which
+# scripts/release-mac.sh fetches. That way publishes nothing.
+#
+# No tests: ci.yml runs them for every pull request and on main.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [app/Cargo.toml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, e.g. 0.4.8: it must be the one in app/Cargo.toml"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # one run per branch and version: a check of another branch must not cancel this one,
+  # and a release under way is never cut short
+  group: release-${{ inputs.version }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+env:
+  RUST_VERSION: "1.95.0"
+  CARGO_TERM_COLOR: always
+  ABOUT_VERSION: "0.9.3"
+
+jobs:
+  version:
+    name: Which version
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.RELEASE_FROM_CI == 'true' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.version }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "app/Cargo.toml says version '$version'" >&2; exit 1; }
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$ASKED" == "$version" ]] || { echo "app/Cargo.toml says $version, not $ASKED" >&2; exit 1; }
+          else
+            # an answer other than "found" or "not found" must not look like a new version
+            answer="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --silent 2>&1)" && build=false
+            if [[ "$build" == true ]]; then
+              [[ "$answer" == *"HTTP 404"* ]] || { echo "$answer" >&2; exit 1; }
+              [[ -n "$(scripts/changelog.sh --notes "$version")" ]]
+              grep -q "^## $version - " CHANGELOG.md || { echo "CHANGELOG.md has no part for $version" >&2; exit 1; }
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows x64
+    needs: version
+    if: ${{ needs.version.outputs.build == 'true' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # For both builds, the program's and the installer's: with other values the second starts over.
+      # whisper.cpp for any x64 computer with AVX2, not for the processor of the build machine
+      GGML_NATIVE: "OFF"
+      # the cmake crate drops /O2 for MSVC (it only passes on the static C runtime), and
+      # whisper.cpp without it takes a minute for a phrase instead of seconds
+      CMAKE_C_FLAGS_RELEASE: "/MT /O2 /Ob2 /DNDEBUG"
+      CMAKE_CXX_FLAGS_RELEASE: "/MT /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default $env:RUST_VERSION
+
+      # the crates and the build of the last release: a new one rebuilds only what changed
+      # (about 20 minutes from nothing)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: windows-x64-${{ env.RUST_VERSION }}-whisper-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: windows-x64-${{ env.RUST_VERSION }}-
+
+      # RUSTFLAGS must stay unset here: it would replace the static C runtime in
+      # app/.cargo/config.toml, and the link with the prebuilt WebRTC would fail.
+      - name: Build
+        working-directory: app
+        env:
+          FIGARO_VERSION: ${{ needs.version.outputs.version }}
+        run: cargo build --release --locked --features local-whisper
+
+      # what turns speech into text without a download: a separate program (hearing/) and its models
+      - name: Speech
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/app/target
+        run: |
+          (cd hearing && cargo build --release --locked)
+          hearing/models.sh app/target/release/hearing
+          cp hearing/LICENSE hearing/README.md app/target/release/hearing/
+
+      - name: Package
+        working-directory: app
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path target\release\figaro.exe, target\release\figaro-hear.exe, target\release\hearing -DestinationPath "dist\Figaro-$env:VERSION-windows-x64.zip"
+
+      # the installer with Start menu and desktop shortcuts; without it the zip still goes out
+      - name: Installer
+        continue-on-error: true
+        env:
+          FIGARO_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          .\scripts\windows\installer.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            app/dist/*.zip
+            app/dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  mac:
+    name: macOS arm64
+    needs: version
+    if: ${{ needs.version.outputs.build == 'true' && github.event_name == 'push' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    # waits here for a maintainer's yes
+    environment: release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          cargo install --locked cargo-about --version "$ABOUT_VERSION" --features cli
+
+      # Everything is compiled before the certificate comes: no build script of a library runs
+      # beside it. No cache here either, so nothing from another run gets into a release.
+      - name: Build
+        env:
+          FIGARO_SIGN_IDENTITY: "-"
+          FIGARO_VERSION: ${{ needs.version.outputs.version }}
+        run: app/bundle.sh
+
+      - name: Sign, have Apple check it, pack
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          KEY: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          for v in CERTIFICATE CERTIFICATE_PASSWORD KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [[ -n "${!v}" ]] || { echo "The secret for $v is not set" >&2; exit 1; }
+          done
+          umask 077
+          chain="$RUNNER_TEMP/release.keychain-db"
+          pass="$(openssl rand -hex 24)"
+          base64 -D <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$pass" "$chain"
+          security set-keychain-settings -lut 5400 "$chain"
+          security unlock-keychain -p "$pass" "$chain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$chain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign > /dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          FIGARO_SIGN_IDENTITY="$(security find-identity -v -p codesigning "$chain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
+          [[ -n "$FIGARO_SIGN_IDENTITY" ]] || { echo "No Developer ID Application certificate in the secret" >&2; exit 1; }
+          export FIGARO_SIGN_IDENTITY NOTARY_KEY="$RUNNER_TEMP/notary.p8" FIGARO_NO_WINDOWS=1
+          unset CERTIFICATE CERTIFICATE_PASSWORD KEY
+          scripts/release-mac.sh "$VERSION" --to-folder "$RUNNER_TEMP/out"
+
+      - name: The certificate goes
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: |
+            ${{ runner.temp }}/out/Figaro-*.zip
+            ${{ runner.temp }}/out/Figaro-*.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: The release page
+    needs: [version, windows, mac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take both systems' files
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n windows-x64 -D "$RUNNER_TEMP/out"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n macos-arm64 -D "$RUNNER_TEMP/out"
+      - name: Publish
+        run: scripts/release-github.sh "$VERSION" "$RUNNER_TEMP/out" --publish

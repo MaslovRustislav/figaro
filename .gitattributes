@@ -1,0 +1,2 @@
+# included into the program with include_str!; the tests read it with \n line ends
+app/THIRD_PARTY.txt text eol=lf

@@ -1,0 +1,13 @@
+# For a bare server: Caddy takes ports 80 and 443 and gets the certificate itself.
+#   docker compose -f compose.yaml -f compose.caddy.yaml up -d
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    networks: [edge]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data

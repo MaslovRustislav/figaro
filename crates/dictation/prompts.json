@@ -1,0 +1,14 @@
+{
+ "en": {
+  "names": "Names and terms",
+  "sample": "This is a dictation. The text has proper punctuation and capital letters."
+ },
+ "ru": {
+  "names": "Имена и слова",
+  "sample": "Это запись диктовки на русском языке. Текст с правильной пунктуацией: запятые, точки, заглавные буквы."
+ },
+ "uk": {
+  "names": "Имена и слова",
+  "sample": "Це запис диктовки українською мовою. Текст з правильною пунктуацією."
+ }
+}

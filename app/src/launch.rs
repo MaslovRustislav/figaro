@@ -1,0 +1,723 @@
+//! Opening apps and web pages without the mouse: one `open` instead of
+//! Spotlight, typing and clicks. The pilot uses it two ways:
+//! - `quick`: a phrase that only says "open X" is done here, without a model;
+//! - `open`: the planner's `{"do":"open …"}` step.
+//!
+//! Apps a person could be tricked into handing over (terminals, password
+//! managers) are refused here as the engine refuses to type into them.
+//!
+//! The words people say, in every language, are in `crates/lang/words` under `launch.`.
+
+use crate::trf;
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::sync::OnceLock;
+
+/// An installed app and the names a person may call it by.
+#[derive(Clone, Debug)]
+pub struct App {
+    /// What the person sees, in their language.
+    pub name: String,
+    pub path: PathBuf,
+    pub bundle: String,
+    names: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Target {
+    App(App),
+    /// An address and the browser for it; none: the default one.
+    Url(String, Option<App>),
+}
+
+impl Target {
+    /// What it was, for the person.
+    pub fn label(&self) -> String {
+        match self {
+            Target::App(a) => a.name.clone(),
+            Target::Url(u, _) => u.trim_start_matches("https://").trim_start_matches("www.").trim_end_matches('/').to_string(),
+        }
+    }
+}
+
+/// Lower case, ё as е, letters and digits only, single spaces.
+fn norm(s: &str) -> String {
+    let s: String = s.to_lowercase().replace('ё', "е").chars().map(|c| if c.is_alphanumeric() || c == '.' { c } else { ' ' }).collect();
+    // a full stop ends the sentence; a dot inside a word is a domain
+    s.split_whitespace().map(|w| w.trim_matches('.')).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+const WIKIPEDIA: &str = "https://ru.wikipedia.org";
+
+/// Sites people name by their spoken name: the names are the words under `launch.site.<name>`.
+const SITES: &[(&str, &str)] = &[
+    ("youtube", "https://www.youtube.com"),
+    ("google", "https://www.google.com"),
+    ("yandex", "https://ya.ru"),
+    ("gmail", "https://mail.google.com"),
+    ("github", "https://github.com"),
+    ("vk", "https://vk.com"),
+    ("wikipedia", WIKIPEDIA),
+    ("kinopoisk", "https://www.kinopoisk.ru"),
+    ("maps", "https://maps.google.com"),
+];
+
+/// Is `w` one of the words under `launch.<key>`?
+fn said(key: &str, w: &str) -> bool {
+    lang::words(&format!("launch.{key}")).contains(&w)
+}
+
+/// "browser", or a form of a word for it.
+fn browser_word(w: &str) -> bool {
+    said("browser", w) || lang::words("launch.browser_stem").iter().any(|stem| w.starts_with(stem))
+}
+
+/// The name macOS shows for an app people call `w`, if they call it otherwise.
+fn app_word(w: String) -> String {
+    lang::map("launch.app_words").iter().find(|(spoken, _)| *spoken == w).map(|(_, n)| n.to_string()).unwrap_or(w)
+}
+
+/// Search and other places whose addresses carry a long query as a matter of course.
+const KNOWN_HOSTS: &[&str] = &["google", "youtube", "yandex", "ya", "bing", "duckduckgo", "wikipedia", "wiktionary", "github", "vk", "kinopoisk", "openstreetmap", "stackoverflow"];
+
+/// Is it an address of a well-known site: search, maps, video?
+pub fn known_host(host: &str) -> bool {
+    // the name right before «.com», «.co.uk»: google.evil.com is evil
+    let parts: Vec<&str> = host.trim_end_matches('.').split('.').collect();
+    let tail = if parts.len() > 2 && matches!(parts[parts.len() - 2], "co" | "com") { 3 } else { 2 };
+    parts.len() >= tail && KNOWN_HOSTS.contains(&parts[parts.len() - tail].to_lowercase().as_str())
+}
+
+/// A web address in what was said, if it is one: a known site or a domain.
+pub fn site(what: &str) -> Option<String> {
+    let w = norm(what);
+    if let Some((_, url)) = SITES.iter().find(|(name, _)| said(&format!("site.{name}"), &w)) {
+        return Some(if *url == WIKIPEDIA { format!("https://{}.wikipedia.org", lang::now().code()) } else { url.to_string() });
+    }
+    let one_word = !w.contains(' ');
+    let tld = w.rsplit_once('.').map(|(head, t)| !head.is_empty() && t.len() >= 2 && t.chars().all(|c| c.is_ascii_alphabetic()));
+    (one_word && tld == Some(true)).then(|| format!("https://{}", w))
+}
+
+/// "open X", "launch X", "open the browser X": the X, if that is all the phrase says.
+fn what_to_open(phrase: &str) -> Option<String> {
+    asked_for(phrase, "open")
+}
+
+/// The X of a phrase that says only "…X" after one of the words under `launch.<verbs>`.
+fn asked_for(phrase: &str, verbs: &str) -> Option<String> {
+    let w = norm(phrase);
+    let mut words: Vec<&str> = w.split(' ').filter(|x| !said("polite", x)).collect();
+    // "hi, say, could you open …?"
+    while words.first().is_some_and(|x| said("lead_in", x)) {
+        words.remove(0);
+    }
+    if !words.first().is_some_and(|x| said(verbs, x)) {
+        return None;
+    }
+    words.remove(0);
+    // "the app Notes", "the website youtube", "in the browser youtube"
+    while let Some(first) = words.first().copied() {
+        if said("before_name", first) || (words.len() > 1 && (browser_word(first) || said("place", first))) {
+            words.remove(0);
+        } else {
+            break;
+        }
+    }
+    // «youtube in the browser», «the notes app»: never all of it, as «app store» keeps its «app»
+    while words.len() > 1 && matches!(words[words.len() - 1], "app" | "application" | "website" | "site") {
+        words.pop();
+    }
+    if let Some(at) = words.iter().position(|w| *w == "in").filter(|at| *at > 0 && words.last() == Some(&"browser") && words.len() - at <= 3) {
+        words.truncate(at);
+    }
+    // "youtube in browser" where the language has no "the": a preposition and the browser
+    if words.len() > 2 && said("in", words[words.len() - 2]) && browser_word(words[words.len() - 1]) {
+        words.truncate(words.len() - 2);
+    }
+    (!words.is_empty() && words.len() <= 3).then(|| words.join(" "))
+}
+
+/// A phrase that only asks to open an app or a site: what to open.
+pub fn quick(phrase: &str) -> Option<Target> {
+    let what = what_to_open(phrase)?;
+    if let Some(url) = site(&what) {
+        return Some(Target::Url(url, browser_in_front()));
+    }
+    find_app(&what).map(Target::App)
+}
+
+/// The app of "open Notes and write …": it is opened before the planner looks, which saves a
+/// whole round. Only an app by its exact name. Not a browser: the planner opens the page
+/// itself in one step. Not when the rest is about what is on the screen now ("… and write
+/// down what this page says"): the planner has to see that first.
+pub fn first(phrase: &str) -> Option<App> {
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    let joins = |w: &str| ["pilot.and", "launch.then"].iter().any(|k| lang::words(k).contains(&norm(w).as_str()));
+    let (what, rest) = (1..words.len()).filter(|&i| words[i - 1].ends_with(['.', ',', ';', ':', '!', '?']) || joins(words[i])).find_map(|i| Some((what_to_open(&words[..i].join(" "))?, &words[i..])))?;
+    if site(&what).is_some() || rest.iter().all(|w| joins(w) || said("polite", &norm(w))) || rest.iter().any(|w| said("needs_screen", &norm(w))) {
+        return None;
+    }
+    exact_app(&what).filter(|a| site(&a.name).is_none() && crate::forbidden::name(&a.bundle).is_none() && !is_browser(&a.bundle))
+}
+
+/// A phrase that only asks to close an app: which one.
+pub fn quick_quit(phrase: &str) -> Option<App> {
+    let what = asked_for(phrase, "quit")?;
+    // only the app's own name: "close the note" means one note, and a guess would quit all of Notes
+    exact_app(&what)
+}
+
+/// The app with exactly this name, or one of the words people say for it.
+fn exact_app(what: &str) -> Option<App> {
+    let w = norm(what.trim_end_matches(".app"));
+    let w = app_word(w);
+    apps().iter().find(|a| !w.is_empty() && a.names.contains(&w)).cloned()
+}
+
+/// How a name sounds: its consonants in Latin letters, doubled ones once. Speech comes in other
+/// letters than the name is written in: SlideBox said in Cyrillic letters sounds the same.
+fn sound(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.to_lowercase().replace("ph", "f").replace("ck", "k").chars() {
+        let l = match c {
+            'б' => "b", 'в' | 'w' => "v", 'г' => "g", 'д' => "d", 'ж' => "j", 'з' => "z", 'к' | 'c' | 'q' => "k", 'л' => "l", 'м' => "m", 'н' => "n", 'п' => "p", 'р' => "r", 'с' => "s",
+            'т' => "t", 'ф' => "f", 'х' => "h", 'ц' => "ts", 'ч' => "ch", 'ш' | 'щ' => "sh", 'x' => "ks",
+            'a' | 'e' | 'i' | 'o' | 'u' | 'y' => "",
+            c if c.is_ascii_alphanumeric() => {
+                if !out.ends_with(c) {
+                    out.push(c);
+                }
+                continue;
+            }
+            _ => "",
+        };
+        if !out.ends_with(l) || l.is_empty() {
+            out.push_str(l);
+        }
+    }
+    out
+}
+
+/// The app called `what`, among the installed ones.
+pub fn find_app(what: &str) -> Option<App> {
+    let w = norm(what.trim_end_matches(".app"));
+    if w.is_empty() {
+        return None;
+    }
+    if browser_word(&w) {
+        return default_browser();
+    }
+    let w = app_word(w);
+    let all = apps();
+    all.iter()
+        .find(|a| a.names.contains(&w))
+        // "calculat" for "calculator", a word without its ending: the stem, at least 5 letters
+        .or_else(|| {
+            let stem: String = w.chars().take(w.chars().count().saturating_sub(1).max(5)).collect();
+            (stem.chars().count() >= 5).then(|| all.iter().find(|a| a.names.iter().any(|n| n.starts_with(&stem)))).flatten()
+        })
+        // the only one that sounds so
+        .or_else(|| {
+            let said = sound(&w);
+            let mut same = all.iter().filter(|a| a.names.iter().any(|n| sound(n) == said));
+            same.next().filter(|_| said.len() >= 5 && same.next().is_none())
+        })
+        .cloned()
+}
+
+/// Opens it. What to tell the person, or why not.
+pub fn open(t: &Target) -> Result<String, String> {
+    match t {
+        Target::Url(u, browser) => {
+            if !(u.starts_with("https://") || u.starts_with("http://")) {
+                return Err(format!("only web addresses are opened, not «{}»", u));
+            }
+            match browser {
+                Some(b) => run_open(&["-a", &b.path.to_string_lossy(), u.as_str()])?,
+                None => run_open(&[u.as_str()])?,
+            }
+            Ok(trf!("Opened {}.", t.label()))
+        }
+        Target::App(a) => {
+            if let Some(kind) = crate::forbidden::name(&a.bundle) {
+                return Err(trf!("I do not open “{}” ({}): it is off limits ({})", a.name, a.bundle, kind));
+            }
+            run_open(&["-a", &a.path.to_string_lossy()])?;
+            Ok(trf!("Opened {}.", a.name))
+        }
+    }
+}
+
+/// The browsers' own pages: the scheme, and the browser it names (`about:` names none).
+const OWN_PAGES: &[(&str, &str)] = &[("chrome://", "Google Chrome"), ("edge://", "Microsoft Edge"), ("brave://", "Brave Browser"), ("vivaldi://", "Vivaldi"), ("opera://", "Opera"), ("about:", "")];
+
+/// Is it a page of the browser itself, such as `chrome://settings`? Not one that closes or
+/// breaks the browser.
+pub fn own_page(url: &str) -> bool {
+    let Some(rest) = OWN_PAGES.iter().find_map(|(scheme, _)| url.strip_prefix(scheme)) else { return false };
+    let page = rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    !page.is_empty() && !url.contains(char::is_whitespace) && !["quit", "restart", "kill", "hang", "crash"].iter().any(|w| page.contains(w))
+}
+
+/// Does the browser with this bundle id open the page of its own at `url`?
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn has_page(bundle: &str, url: &str) -> bool {
+    let b = bundle.to_lowercase();
+    match url.split(':').next().unwrap_or("") {
+        "about" => true,
+        // every browser built on Chromium takes it for its own
+        "chrome" => !["safari", "firefox", "mozilla", "webkit"].iter().any(|w| b.contains(w)),
+        name => b.contains(name),
+    }
+}
+
+/// The browser for a page of its own: the one in front, else the one the address names.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn browser_with(url: &str) -> Option<App> {
+    let named = OWN_PAGES.iter().find(|(scheme, _)| url.starts_with(scheme)).map_or("", |(_, name)| name);
+    browser_in_front().filter(|b| has_page(&b.bundle, url)).or_else(|| exact_app(named)).or_else(|| default_browser().filter(|b| has_page(&b.bundle, url)))
+}
+
+/// `https://… in Firefox`: the address and the browser's name, if one is given.
+pub fn address(arg: &str) -> (&str, Option<&str>) {
+    let a = arg.trim();
+    match a.split_once(char::is_whitespace) {
+        Some((url, rest)) if url.starts_with("http") || own_page(url) => match rest.trim().strip_prefix("in ") {
+            Some(b) if !b.trim().is_empty() => (url, Some(b.trim())),
+            _ => (a, None),
+        },
+        _ => (a, None),
+    }
+}
+
+/// The planner's `open …`: a web address or an app's name. An address goes to the browser
+/// named with it, else to the one in front: the person is looking at it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn target(arg: &str) -> Result<Target, String> {
+    let (a, named) = address(arg);
+    if own_page(a) {
+        let browser = match named {
+            Some(n) => find_app(n).filter(|b| is_browser(&b.bundle)),
+            None => browser_with(a),
+        };
+        return browser.map(|b| Target::Url(a.to_string(), Some(b))).ok_or_else(|| format!("no browser for «{}» is installed", a));
+    }
+    if a.starts_with("http://") || a.starts_with("https://") {
+        let browser = match named {
+            Some(n) => Some(find_app(n).filter(|b| is_browser(&b.bundle)).ok_or_else(|| format!("no browser called «{}» is installed", n))?),
+            None => browser_in_front(),
+        };
+        return Ok(Target::Url(a.to_string(), browser));
+    }
+    if let Some(u) = site(a) {
+        return Ok(Target::Url(u, browser_in_front()));
+    }
+    find_app(a).map(Target::App).ok_or_else(|| format!("no app called «{}» is installed", a))
+}
+
+/// A program already running under this name, installed or not (one started from a
+/// developer's folder reads as «Electron»), is shown and brought to the front, also when it
+/// was hidden (Cmd+H) or all its windows were minimized. What to tell the person, if found.
+#[cfg(target_os = "macos")]
+pub fn show_running(name: &str) -> Option<Result<String, String>> {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSWorkspace};
+    let want = norm(name);
+    if want.chars().count() < 3 {
+        return None;
+    }
+    let apps = NSWorkspace::sharedWorkspace().runningApplications();
+    let apps: Vec<_> = apps.iter().filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular).collect();
+    let file = |u: Option<objc2::rc::Retained<objc2_foundation::NSURL>>| u.and_then(|u| u.path()).map(|p| p.to_string()).unwrap_or_default();
+    let stem = |p: &str| norm(std::path::Path::new(p).file_stem().and_then(|s| s.to_str()).unwrap_or(""));
+    let named = |a: &objc2_app_kit::NSRunningApplication| {
+        a.localizedName().is_some_and(|n| norm(&n.to_string()) == want) || stem(&file(a.executableURL())) == want || stem(&file(a.bundleURL())) == want
+    };
+    // else the only one whose folder carries the name: …/my-slides/node_modules/electron/…
+    let in_folder: Vec<_> = apps.iter().filter(|a| norm(&file(a.bundleURL()).replace('/', " ")).split(' ').any(|w| w == want)).collect();
+    let app = apps.iter().find(|a| named(a)).or_else(|| (in_folder.len() == 1).then(|| in_folder[0]))?;
+    let bundle = app.bundleIdentifier().map(|b| b.to_string()).unwrap_or_default();
+    let shown = app.localizedName().map(|n| n.to_string()).unwrap_or_else(|| name.to_string());
+    if let Some(kind) = crate::forbidden::name(&bundle) {
+        return Some(Err(trf!("I do not open “{}” ({}): it is off limits ({})", shown, bundle, kind)));
+    }
+    app.unhide();
+    #[allow(deprecated)]
+    let front = app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    Some(if front { Ok(trf!("Opened {}.", shown)) } else { Err(format!("«{}» is running but did not come to the front", shown)) })
+}
+
+fn run_open(args: &[&str]) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("/usr/bin/open").args(args).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        // only web addresses get here on Windows: no apps are listed
+        let out = std::process::Command::new("cmd").args(["/C", "start", ""]).args(args).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = args;
+        Err("opening directly is not supported here".into())
+    }
+}
+
+/// Waits until `t` is in front, at most `limit`. A page counts once its browser is.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn wait_front(t: &Target, limit: std::time::Duration, stopped: impl Fn() -> bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let want = match t {
+            Target::App(a) => Some(a.bundle.clone()),
+            Target::Url(_, Some(b)) => Some(b.bundle.clone()),
+            Target::Url(_, None) => default_browser().map(|b| b.bundle),
+        };
+        let start = std::time::Instant::now();
+        while start.elapsed() < limit && !stopped() {
+            if want.is_some() && front_bundle() == want {
+                // the window needs a moment after its app comes forward; a page, to load
+                let settle = if matches!(t, Target::Url(..)) { 1500 } else { 300 };
+                let there = std::time::Instant::now();
+                while there.elapsed().as_millis() < settle && !stopped() {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (t, limit, stopped);
+    false
+}
+
+/// Asks the app to quit, as its own menu does. What to tell the person.
+#[cfg(target_os = "macos")]
+pub fn quit(a: &App) -> String {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    let id = NSString::from_str(&a.bundle);
+    let running = || NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
+    if running().is_empty() {
+        return trf!("{} is not open.", a.name);
+    }
+    for r in running().iter() {
+        r.terminate();
+    }
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < std::time::Duration::from_secs(2) {
+        if running().iter().all(|r| r.isTerminated()) {
+            return trf!("Closed {}.", a.name);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // its question is for the person to see
+    let _ = run_open(&["-a", &a.path.to_string_lossy()]);
+    trf!("{} is still open: it may be asking about unsaved work.", a.name)
+}
+
+/// No apps are listed here, so there is nothing to close by name.
+#[cfg(not(target_os = "macos"))]
+pub fn quit(_: &App) -> String {
+    String::new()
+}
+
+// ---------------------------------------------------------------- macOS
+
+#[cfg(target_os = "macos")]
+fn apps() -> &'static [App] {
+    static APPS: OnceLock<Vec<App>> = OnceLock::new();
+    APPS.get_or_init(|| {
+        let mut dirs = vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/Applications/Utilities"),
+            PathBuf::from("/System/Applications"),
+            PathBuf::from("/System/Applications/Utilities"),
+            PathBuf::from("/System/Library/CoreServices"),
+        ];
+        if let Some(h) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(h).join("Applications"));
+        }
+        let mut out = Vec::new();
+        for d in dirs {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "app") {
+                    if let Some(a) = app_at(&p) {
+                        out.push(a);
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apps() -> &'static [App] {
+    &[]
+}
+
+#[cfg(target_os = "macos")]
+fn app_at(p: &std::path::Path) -> Option<App> {
+    use objc2_foundation::{NSBundle, NSFileManager, NSString};
+    let path = NSString::from_str(&p.to_string_lossy());
+    let bundle = NSBundle::bundleWithPath(&path)?.bundleIdentifier()?.to_string();
+    let file = p.file_stem()?.to_string_lossy().to_string();
+    // the name in the person's language, as Finder shows it: "Notizen" for Notes.app in German
+    let shown = NSFileManager::defaultManager().displayNameAtPath(&path).to_string();
+    let shown = shown.trim_end_matches(".app").to_string();
+    let mut names = vec![norm(&file), norm(&shown)];
+    names.dedup();
+    Some(App { name: shown, path: p.to_path_buf(), bundle, names })
+}
+
+#[cfg(target_os = "macos")]
+fn default_browser() -> Option<App> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    let url = NSURL::URLWithString(&NSString::from_str("https://example.com"))?;
+    let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
+    let path = app.path()?.to_string();
+    app_at(std::path::Path::new(&path))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn default_browser() -> Option<App> {
+    None
+}
+
+/// Does it open web addresses, by its own word to macOS? Other programs say so too (chats,
+/// editors), so its name has to be a browser's as well.
+#[cfg(target_os = "macos")]
+fn is_browser(bundle: &str) -> bool {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSBundle, NSString, NSURL};
+    if !crate::pilot::in_browser(&serde_json::json!({"bundle": bundle})) {
+        return false;
+    }
+    let Some(url) = NSURL::URLWithString(&NSString::from_str("https://example.com")) else { return false };
+    NSWorkspace::sharedWorkspace().URLsForApplicationsToOpenURL(&url).iter().any(|a| NSBundle::bundleWithURL(&a).and_then(|b| b.bundleIdentifier()).is_some_and(|b| b.to_string() == bundle))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_browser(_: &str) -> bool {
+    false
+}
+
+/// The browser the person is looking at, if one is in front.
+#[cfg(target_os = "macos")]
+fn browser_in_front() -> Option<App> {
+    let app = front_app()?;
+    let path = app.bundleURL()?.path()?.to_string();
+    app_at(std::path::Path::new(&path)).filter(|a| is_browser(&a.bundle))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn browser_in_front() -> Option<App> {
+    None
+}
+
+/// "Back" is the previous page here. On Windows Alt+← means back in every app that has a back,
+/// so it is taken as one.
+pub fn browser_front() -> bool {
+    cfg!(target_os = "windows") || browser_in_front().is_some()
+}
+
+#[cfg(target_os = "macos")]
+pub fn page_in(t: &Target) -> Option<crate::engine::macos::Front> {
+    crate::engine::macos::browser_page(browser_pid(t)?)
+}
+
+#[cfg(target_os = "macos")]
+pub fn browser_pid(t: &Target) -> Option<i32> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    let Target::Url(_, browser) = t else { return None };
+    let bundle = browser.clone().or_else(default_browser)?.bundle;
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(&bundle)).iter().next().map(|a| a.processIdentifier())
+}
+
+#[cfg(target_os = "macos")]
+pub fn bring_browser(t: &Target, stopped: impl Fn() -> bool) -> bool {
+    let Target::Url(_, browser) = t else { return false };
+    let Some(app) = browser.clone().or_else(default_browser) else { return false };
+    if front_bundle().as_deref() == Some(app.bundle.as_str()) {
+        return true;
+    }
+    if run_open(&["-a", &app.path.to_string_lossy()]).is_err() {
+        return false;
+    }
+    let bundle = app.bundle.clone();
+    wait_front(&Target::App(app), std::time::Duration::from_secs(3), stopped);
+    front_bundle() == Some(bundle)
+}
+
+#[cfg(target_os = "macos")]
+fn front_app() -> Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>> {
+    objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(crate::engine::macos::front_pid()?)
+}
+
+#[cfg(target_os = "macos")]
+fn front_bundle() -> Option<String> {
+    front_app()?.bundleIdentifier().map(|b| b.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_open_request_is_quick() {
+        assert_eq!(what_to_open("Открой, пожалуйста, Калькулятор.").as_deref(), Some("калькулятор"));
+        assert_eq!(what_to_open("открой браузер YouTube").as_deref(), Some("youtube"));
+        assert_eq!(what_to_open("открой ютуб в браузере").as_deref(), Some("ютуб"));
+        assert_eq!(what_to_open("Открой пожалуйста браузер YouTube и поставь музыку"), None);
+        assert_eq!(what_to_open("напиши привет"), None);
+        for (said, what) in [
+            ("Open Calculator, please.", "calculator"),
+            ("open the notes app", "notes"),
+            ("Open App Store", "app store"),
+            ("launch my calendar", "calendar"),
+            ("open YouTube in the browser", "youtube"),
+            ("open the browser", "browser"),
+            ("open the website github.com", "github.com"),
+        ] {
+            assert_eq!(what_to_open(said).as_deref(), Some(what), "{said}");
+        }
+        assert_eq!(what_to_open("open Notes and write hello"), None);
+        assert_eq!(what_to_open("start the music"), None);
+        assert_eq!(what_to_open("Привет, скажи, пожалуйста, можешь открыть слайдбокс?").as_deref(), Some("слайдбокс"));
+        assert_eq!(what_to_open("deschide slidebox").as_deref(), Some("slidebox"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_app_named_first_is_opened_ahead() {
+        let app = |said: &str| first(said).map(|a| a.bundle);
+        for said in [
+            "open Calculator and type 2 plus 2",
+            "Open Calculator, type 2 plus 2",
+            "Could you open the calculator app, please, and then type 2",
+            "launch Calculator then type 2",
+            "Open Calculator. Type 2 plus 2.",
+            "deschide Calculator și scrie 2",
+            "Открой, пожалуйста, Calculator и набери 2",
+            "Привет, открой Calculator, потом набери 2",
+        ] {
+            assert_eq!(app(said).as_deref(), Some("com.apple.calculator"), "{said}");
+        }
+        for said in [
+            // all of it is "open": `quick` does it
+            "open Calculator",
+            "Open Calculator, please.",
+            "open Calculator and",
+            // a guess is not enough
+            "open Calculat and type 2",
+            "open nosuchprogram and type 2",
+            "open the file in Calculator and type 2",
+            // the planner opens a page in one step
+            "open Safari and go to example.com",
+            "open the browser and find a recipe",
+            "open YouTube and play music",
+            "open example.com and sign in",
+            // what is on the screen now has to be seen first
+            "open Calculator and add up the numbers on this page",
+            "open Calculator and add up the selected numbers",
+            "открой Calculator и сложи эти числа",
+            // off limits, or not a request to open
+            "open Terminal and type ls",
+            "write hello and open Calculator",
+            "do not open Calculator and wait",
+        ] {
+            assert_eq!(app(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_known_by_its_sound() {
+        for said in ["slide box", "слайд бокс", "слайдбокс", "slidebox"] {
+            assert_eq!(sound(said), sound("SlideBox"), "{said}");
+        }
+        assert_eq!(sound("фотошоп"), sound("Photoshop"));
+        assert_ne!(sound("заметки"), sound("Finder"));
+    }
+
+    #[test]
+    fn closing_is_quick_only_for_an_app_alone() {
+        assert!(quick_quit("закрой окно и сохрани файл").is_none());
+        assert!(quick_quit("закрой вкладку").is_none());
+    }
+
+    #[test]
+    fn sites_by_name_or_domain() {
+        assert_eq!(site("Ютуб").as_deref(), Some("https://www.youtube.com"));
+        assert_eq!(site("habr.com").as_deref(), Some("https://habr.com"));
+        assert_eq!(site("калькулятор"), None);
+        assert_eq!(site("v1.2"), None);
+        assert_eq!(site("Wikipedia").as_deref(), Some("https://en.wikipedia.org"));
+        assert_eq!(lang::with(true, || site("википедия")).as_deref(), Some("https://ru.wikipedia.org"));
+    }
+
+    #[test]
+    fn an_address_may_name_its_browser() {
+        assert_eq!(address("https://a.com/x?q=1 in Firefox"), ("https://a.com/x?q=1", Some("Firefox")));
+        assert_eq!(address(" https://a.com in Google Chrome "), ("https://a.com", Some("Google Chrome")));
+        assert_eq!(address("https://a.com"), ("https://a.com", None));
+        // not a browser's name: left whole, as it came
+        assert_eq!(address("https://a.com/a b"), ("https://a.com/a b", None));
+        assert_eq!(address("Safari in Dock"), ("Safari in Dock", None));
+    }
+
+    #[test]
+    fn a_page_of_the_browser_itself_is_an_address() {
+        for url in ["chrome://settings/downloads", "edge://settings", "about:blank", "chrome://version"] {
+            assert!(own_page(url), "{url}");
+        }
+        for not in ["https://example.com", "chrome://", "chrome://quit", "chrome://restart/", "chrome://inducebrowsercrashforrealz", "javascript:alert(1)", "file:///etc/hosts", "Notes", "about: us"] {
+            assert!(!own_page(not), "{not}");
+        }
+        assert_eq!(address("chrome://settings in Google Chrome"), ("chrome://settings", Some("Google Chrome")));
+        assert!(has_page("com.google.Chrome", "chrome://settings") && has_page("com.microsoft.edgemac", "chrome://settings"));
+        assert!(!has_page("com.apple.Safari", "chrome://settings") && !has_page("com.google.Chrome", "edge://settings"));
+        assert!(open(&Target::Url("chrome://settings".into(), None)).is_err(), "the system is not asked to open it");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_address_opens_only_in_a_browser() {
+        assert!(matches!(target("https://example.com in Safari"), Ok(Target::Url(u, Some(b))) if u == "https://example.com" && b.bundle == "com.apple.Safari"));
+        assert!(target("https://example.com in Calculator").is_err());
+        assert!(target("https://example.com in Nowhere").is_err());
+        assert!(!is_browser("com.apple.archiveutility"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_apps_by_their_names() {
+        assert!(find_app("Calculator").is_some());
+        assert!(find_app("Safari").is_some());
+        assert!(find_app("сафари").is_some());
+        assert!(find_app("no such program").is_none());
+        assert!(matches!(target("Terminal").map(|t| open_allowed(&t)), Ok(false)));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_allowed(t: &Target) -> bool {
+        match t {
+            Target::App(a) => crate::forbidden::name(&a.bundle).is_none(),
+            Target::Url(..) => true,
+        }
+    }
+}

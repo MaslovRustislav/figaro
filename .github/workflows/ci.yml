@@ -1,0 +1,87 @@
+# Checks every pull request, and main after a merge, on macOS and Windows: the build with no warnings, the unit tests,
+# the translations and, on macOS, the engine's self-check on a synthetic desktop.
+# Nothing here touches a real screen or needs a secret, so it is safe for pull requests from forks.
+#
+# It runs once the repository is public: runner minutes of a private one are limited.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.95.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_VERSION"
+
+      # a cache of its own, apart from the release build's
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/target
+          key: ci-${{ matrix.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: ci-${{ matrix.os }}-${{ env.RUST_VERSION }}-
+
+      - name: Translations are complete
+        shell: bash
+        run: python3 -I scripts/tr-strings.py --check
+
+      # RUSTFLAGS stays unset on Windows: it would replace the static C runtime in
+      # app/.cargo/config.toml. Warnings are caught from the build's output instead.
+      - name: Build with no warnings
+        shell: bash
+        working-directory: app
+        run: |
+          cargo build --release --locked 2>&1 | tee build.log
+          if grep -qE '^warning' build.log; then echo "The build has warnings." >&2; exit 1; fi
+
+      - name: Tests
+        shell: bash
+        working-directory: app
+        run: cargo test --release --locked
+
+      - name: The speech program
+        shell: bash
+        working-directory: hearing
+        run: |
+          cargo build --release --locked 2>&1 | tee build.log
+          if grep -qE '^warning' build.log; then echo "The build has warnings." >&2; exit 1; fi
+          cargo test --release --locked
+
+      - name: Engine self-check
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: app
+        run: ./target/release/figaro --engine-selftest

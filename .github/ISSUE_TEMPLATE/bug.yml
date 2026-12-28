@@ -1,0 +1,67 @@
+name: Something does not work
+description: Figaro did the wrong thing, stopped or did not start
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Cut out names, messages, addresses and keys before you paste or attach anything. If Figaro acted without asking where it should have asked, report it in private: the Security tab → Report a vulnerability.
+  - type: textarea
+    id: asked
+    attributes:
+      label: What did you ask for?
+      description: The words you said or typed, and the program it was about.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Of Figaro and of the system.
+      placeholder: Figaro 0.4.0, macOS 26.1
+    validations:
+      required: true
+  - type: dropdown
+    id: planner
+    attributes:
+      label: Who thinks?
+      description: Settings → Who thinks.
+      options:
+        - Claude Code
+        - Codex
+        - Ollama
+        - Another model
+        - It did not get that far
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The last lines of `pilot.log`, with anything private cut out. On a Mac it is in `~/Library/Application Support/figaro`, on Windows in `%APPDATA%\figaro`.
+      render: text
