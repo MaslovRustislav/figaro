@@ -46,6 +46,9 @@ pub struct Guard {
     stopped: Option<(Why, Instant)>,
 }
 
+/// One press of Esc may be seen twice this close together.
+const SAME_PRESS: Duration = Duration::from_millis(120);
+
 /// The person's input since the last poll.
 #[derive(Clone, Copy, Default)]
 pub struct Input {
@@ -106,6 +109,23 @@ impl Guard {
         true
     }
 
+    /// A drawing for the person is an answer: whoever made it outside a task plans nothing
+    /// more. True when the work ended with it.
+    pub fn answered(&mut self) -> bool {
+        self.planning.take().is_some() && self.tasks == 0 && !self.running
+    }
+
+    /// Why nobody may go on, after a stop.
+    pub fn stopped(&self) -> Option<Why> {
+        self.stopped.map(|(why, _)| why)
+    }
+
+    /// One Esc does one thing: while there is work to stop, a question among it, it stops
+    /// that; only otherwise it wipes the drawing. Asked before `poll`.
+    pub fn esc_is_free(&self, now: Instant) -> bool {
+        !self.in_control(now) && !self.stopped.is_some_and(|(_, t)| now.duration_since(t) < SAME_PRESS)
+    }
+
     /// Called many times a second. The reason when the person has just taken over.
     /// `touch_too`: the setting that the person's clicks and keys stop the work.
     pub fn poll(&mut self, i: Input, touch_too: bool, now: Instant) -> Option<Why> {
@@ -126,6 +146,28 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_esc_stops_and_the_next_one_wipes() {
+        let t = Instant::now();
+        let mut g = Guard::default();
+        assert!(g.esc_is_free(t), "nothing to stop");
+        g.begin_task();
+        assert!(!g.esc_is_free(t), "this one stops the work");
+        g.hands_free(true);
+        assert!(!g.esc_is_free(t), "also at a question");
+        assert_eq!(g.poll(Input { esc: true, touched: false }, true, t), Some(Why::Esc));
+        assert!(!g.esc_is_free(t + SAME_PRESS / 2), "still the same press");
+        assert!(g.esc_is_free(t + SAME_PRESS * 2));
+        // an agent that looked, then drew: its Esc is for the drawing, not a stop
+        let mut g = Guard::default();
+        g.end(true, t);
+        assert!(!g.esc_is_free(t));
+        assert!(g.answered() && g.esc_is_free(t));
+        g.begin_task();
+        g.end(true, t);
+        assert!(!g.answered() && !g.esc_is_free(t), "a task goes on");
+    }
 
     const HOLD: Duration = Duration::from_secs(10);
 

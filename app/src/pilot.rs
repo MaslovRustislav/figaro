@@ -669,6 +669,7 @@ fn note_of(v: &Value) -> Option<(String, bool)> {
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     match s("type").as_str() {
         "confirm" => Some((trf!("{}\nYou can also answer by voice: hold the key and say “yes” or “no”. Esc stops everything.", s("question")), true)),
+        "ask" if v["by_hand"] == true => Some((trf!("{}\nWhen you have done it, say or type “done”. Esc cancels.", s("question")), true)),
         "ask" => Some((trf!("{}\nType the answer, or hold the key and say it. Esc cancels.", s("question")), true)),
         "task_done" if s("kind") == "answer" || v["told"] == true || v["declined"] == true && v["files_changed"] != true => Some((s("summary"), false)),
         "task_done" if v["files_changed"] == true && v["left"] != true => Some((trf!("{}\nTo undo it, click below or say “put the files back”.", s("summary")), false)),
@@ -1549,6 +1550,13 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
         }
         return ok;
     }
+    // "erase the drawing", while there is one
+    if !went_on && !crate::compare::on() && crate::sketch::asks_wipe(task) && crate::sketch::wipe() {
+        let summary = tr!("Wiped off.").to_string();
+        remember(task, true, &summary);
+        emit(json!({"type": "task_done", "ok": true, "summary": summary, "seconds": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0, "spend": Spend::default().json()}));
+        return true;
+    }
     // "press Save": one control of exactly this name is pressed; anything less clear is the planner's
     let mut tried: Option<String> = None;
     if let Some(name) = (!went_on && !crate::compare::on()).then(|| crate::instant::press_named(task)).flatten() {
@@ -1633,6 +1641,8 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
     let mut kind = "command";
     let mut asks = 0;
     let mut sign_ins = 0;
+    // the place only the person can press is drawn around
+    let mut shown_place = false;
     let mut resumed = went_on;
     let mut pushes = 0;
     // the question this task stopped on, for the program that gave it
@@ -1971,7 +1981,7 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
             }
             continue;
         }
-        let plan = parse_plan(&reply);
+        let mut plan = parse_plan(&reply);
         emit(json!({"type": "plan", "round": round, "steps": plan.steps.len(), "early": ran_early, "do": plan.steps.iter().filter_map(|s| s.get("do").and_then(|d| d.as_str())).collect::<Vec<_>>(), "risk": plan.steps.iter().filter_map(|s| s.get("risk").map(|r| json!([s["do"], r]))).collect::<Vec<_>>(), "todo": plan.todo, "done": plan.done, "spend": s.json()}));
         // the whole reply begins with what ran, or nothing more of it runs
         if ran_early > 0 && plan.steps.get(..ran_early) != Some(&early.steps[..]) {
@@ -2041,7 +2051,7 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
         if !plan.remember.is_empty() {
             let told = write_down(task, &plan.remember);
             // nothing else to do: the phrase was only about the rule
-            let alone = !worked && plan.steps.is_empty() && plan.said.is_none() && plan.zoom.is_none() && plan.broken.is_none();
+            let alone = !worked && plan.steps.is_empty() && plan.said.is_none() && plan.zoom.is_none() && plan.draw.is_none() && plan.broken.is_none();
             match told {
                 Some(t) if alone => {
                     kind = "answer";
@@ -2057,7 +2067,37 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
         if let Some(area) = wanted.filter(|_| plan.steps.is_empty()) {
             zooms += 1;
             history.push(look_closer(round, area, zooms, &mut closer));
+            if plan.draw.is_some() {
+                history.push(format!("Round {}: your drawing was not made, because a zoom came with it: send the draw line again when you have seen enough.", round));
+            }
             continue;
+        }
+        // giving up is sent back first, further on: nothing is shown until it stands
+        let sent_back = plan.failed && (round > 1 && sign_ins == 0 || system_window_left(&frame).is_some()) && pushes < MAX_PUSHES;
+        if let Some(marks) = plan.draw.take().filter(|_| !sent_back) {
+            // shown with the words for what only the person can do: they are said in any case
+            let asked_to = matches!(plan.said, Some(Said::SignIn(_)));
+            let hands_over = plan.failed || asked_to;
+            // steps before such a request, a click into the very field, are not waited for
+            if !plan.steps.is_empty() && !asked_to {
+                // the steps change the screen it was meant for
+                (plan.done, plan.said) = (None, None);
+                history.push(format!("Round {}: your drawing was not made, because steps came with it: send the draw line again, alone with your answer, on the screen they lead to.", round));
+            } else {
+                let drawn = crate::sketch::draw(&marks, &frame);
+                emit(json!({"type": "draw", "marks": marks, "why_not": drawn.as_ref().err()}));
+                shown_place = hands_over && drawn.is_ok();
+                if let (Err(why), false) = (&drawn, hands_over) {
+                    history.push(format!("Round {}: nothing was drawn: {}. Send the whole draw line again for this screen, or answer in words.", round, why));
+                    continue;
+                }
+                if plan.said.is_none() && !plan.failed && (plan.done.is_none() || !worked) {
+                    kind = "answer";
+                    let words = if marks.is_empty() { tr!("Wiped off.") } else { tr!("Drawn on the screen. Esc wipes it off.") };
+                    outcome = (true, plan.done.clone().unwrap_or_else(|| words.into()));
+                    break;
+                }
+            }
         }
         if !plan.list.is_empty() || !plan.files.is_empty() || plan.back {
             own_up!();
@@ -2287,11 +2327,15 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
                     break;
                 }
                 let Some(answer) = came else {
+                    // the place stays shown: they may do it later
                     outcome = (false, q.clone());
                     break;
                 };
                 if !answer.is_empty() {
                     own_words.push(answer.clone());
+                }
+                if shown_place {
+                    let _ = crate::sketch::draw(&[], &frame);
                 }
                 history.push(signed_in_words(round, q, &answer));
                 continue;
@@ -3910,7 +3954,7 @@ fn push_words(round: usize, said: &str, left: usize) -> String {
         return format!("Round {}: you stopped with «{}». There are {} rounds left and the person is not going to help: they gave you full access. Do what is left now, another way if this one fails; a password or a new account you type yourself.", round, said, left);
     }
     format!(
-        "Round {}: you stopped with «{}». There are {} rounds left and the person is not going to help. If any part can still be done, do it now, another way if this one fails. If the person's own password or a sign-in is in the way, send the sign_in line instead; a new account you make yourself with <password>new</password>. Only if something else real is in the way (a forbidden app, nothing like that on this computer), repeat the failed line.",
+        "Round {}: you stopped with «{}». There are {} rounds left and the person is not going to help. If any part can still be done, do it now, another way if this one fails. If the person's own password or a sign-in is in the way, send the sign_in line instead; a new account you make yourself with <password>new</password>. If you see the place but it does not react to you, or a system window waits for the person, send the sign_in line with what to do there and the place in \"show\". Only if something else real is in the way (a forbidden app, nothing like that on this computer), repeat the failed line.",
         round, said, left
     )
 }
@@ -4279,13 +4323,14 @@ Reply with JSON lines only — no prose, no code fences. One step per line:
 {{"do":"scroll 3000","until":"Total"}} — scroll down until these words come into view: a few words exactly as they are written there. It stops at them, so it never goes past. This is the way whenever you look for something you can name (a heading, a label, a setting), also right after an "open": {{"do":"open {settings}"}}, {{"do":"scroll 3000","until":"Scale"}}. Only to read on with nothing to name: {{"do":"scroll 300"}}, 300 px, negative goes up. It scrolls what is under the pointer; {{"do":"move X,Y"}} onto a pane first when the window has several. A control the list names as out of view needs no scroll at all: click it by name
 {{"do":"look"}} — a picture of the screen at that moment, between two steps: it comes with the next round, together with the screenshot. It is for what you only have to read or check on the way while you know the next step already
 {{"zoom":[X0,Y0,X1,Y1]}} — a line of your reply, not a tool: this part of the screenshot comes enlarged with the next round, as sharp as on the person's screen. Send it and end the reply. For what you must read and cannot for certain: small print, digits, a crowded toolbar. Never guess such a thing. Alone or after steps; not for what the list already says.
+{{"draw":[{{"circle":"«Phone»","text":"1. The number goes here"}},{{"arrow":"«Save»","text":"2. Then this"}}]}} — draws over the screen, by hand, for the person to see: when they ask to show, circle, mark, underline or point at something, or where a thing is, how to do something here, what a part of this screen means. Never in a task you do yourself. Kinds: circle, box, underline, highlight, cross, check, arrow, each with its target: a name or a number of the list as in a click, or [X0,Y0,X1,Y1] of the screenshot; also {{"write":[X,Y],"text":"…"}} and {{"line":[X,Y,X2,Y2,…]}} through points. "text" is optional, a few words in the person's language: they are put in a free place by themselves; number them when there is an order. "color" only when it means something: green, red, orange, yellow, blue, purple. One to four marks, only on what counts, and only on what is on this very screen. All in one line, without steps, then the answer line, in one or two sentences. To show what is not in view, get there with steps first and draw in the next round. It presses and changes nothing; the person does the thing themselves. {{"draw":"clear"}} wipes it.
 {{"list":"~/Downloads"}} — a line of its own: what is in that folder (names, sizes, dates) comes with the next round, without opening its window. The folder's real name on disk, from ~
 {{"files":[{{"move":["*.pdf","Bill 3.docx"],"in":"~/Downloads","to":"~/Downloads/Documents"}},{{"move":"IMG_1.jpg","in":"~/Downloads","as":"Beach.jpg"}},{{"trash":["*.dmg"],"in":"~/Downloads"}},{{"folder":"~/Desktop/New"}}]}} — sort, rename, throw away or make folders: always this way, all in one line, never by dragging or menus in {finder}. "to" is a folder, made when missing; "as" is a new name; * stands for anything, any case. Look with "list" first unless you know the names. Only in folders the person named or is asked about; nothing is replaced, nothing is deleted for good. The pilot itself shows the person the list and asks for their yes, so do not ask and put no "risk". When this line finishes the task, put the done line right after it. It does not copy, open or read files: for that use the windows
 {{"files":"back"}} — puts back the files changed last this way, when the person asks for it
 Optional fields per step (no "expect" on a step that opens an app or a window: it appears later than the check waits; the next round shows it): "expect":[{{"ax":{{"window_title":"…"}}}}] or [{{"ocr":{{"text":"…"}}}}]; "risk":"send|delete|pay|install|system_settings" on any step that cannot be undone.
 When the task is already complete on this screen, reply with the done line: {{"done":"short summary for the person, in the person's language"}}. After one plain action that line is enough. When you made or changed several things, or saved a file, review your work on this very screen first and send the check line right before it, in the same reply: that saves the person a round of waiting. {check} When your steps will complete it, put that done line after them: it counts only if every step goes through. When the last of the earlier rounds asks you to check, a done line without steps counts only with the line {{"check":[…]}} before it.
 When a site wants a new account, make it yourself: the address the person gave, or a made-up one when they gave none and the site sends no letter to it, and for the password write <password>new</password>, as in {{"do":"set «Password» to <password>new</password>"}} or {{"do":"text <password>new</password>"}}: the engine puts a strong one in its place, the same every time, also for a second field or to sign in later. Say the address in the done line and that the password is in the file {password_file}, with its whole path.
-When only the person can go on, because a site or an app wants their own password or a code, first get to that very page, then reply with one line {{"sign_in":"what to do there, short, in the person's language"}}: you wait while they do it, then see the new screen and go on. The same line again when the next page wants it too, or when they tell you to type the password yourself.
+When only the person can go on, because a site or an app wants their own password or a code, a window of the system asks for a permission, or you see the place but it does not react to you, tried in more than one way: first get to that very page, then reply with one line, this one and not "ask": {{"sign_in":"what to do there, short, in the person's language","show":"«Password»"}}: the pilot circles the field or button named in "show" (as in a click, or [X0,Y0,X1,Y1]), you wait while they do it, then see the new screen and go on. The same line again when the next page wants it too, or when they tell you to type the password yourself.
 When it cannot be done (forbidden app, no such thing here), reply: {{"done":"why, in the person's language","failed":true}}.
 
 Rules:
@@ -5217,6 +5262,8 @@ struct Plan {
     resume: Option<usize>,
     /// A part of the screenshot to show enlarged.
     zoom: Option<[f64; 4]>,
+    /// Marks to draw over the screen; none in it: the drawing is wiped.
+    draw: Option<Vec<Value>>,
     /// Folders to look into without their windows.
     list: Vec<String>,
     /// Changes to files, made by files.rs; `back` puts the last ones back.
@@ -5284,6 +5331,10 @@ fn parse_plan(reply: &str) -> Plan {
             p.zoom = serde_json::from_value(a.clone()).ok();
             continue;
         }
+        if let Some(d) = v.get("draw") {
+            p.draw = Some(marks_in(d));
+            continue;
+        }
         if let Some(folder) = v.get("list").and_then(|f| f.as_str()) {
             p.list.push(folder.to_string());
             continue;
@@ -5306,6 +5357,9 @@ fn parse_plan(reply: &str) -> Plan {
         }
         let line = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.trim().to_string());
         if let Some(said) = line("answer").map(Said::Answer).or_else(|| line("ignore").map(Said::Ignore)).or_else(|| line("ask").map(Said::Ask)).or_else(|| line("sign_in").map(Said::SignIn)) {
+            // the place where only the person can go on
+            let place = v.get("show").filter(|w| w.is_string() || w.is_array()).filter(|_| matches!(said, Said::SignIn(_)));
+            p.draw = p.draw.take().or_else(|| place.map(|w| vec![json!({"circle": w})]));
             p.said = Some(said);
             return p;
         }
@@ -5317,7 +5371,7 @@ fn parse_plan(reply: &str) -> Plan {
             return p;
         }
         let v = short_open(v);
-        if v.get("do").and_then(|d| d.as_str()).is_some() {
+        if is_step(&v) {
             if p.steps.len() == STEPS_PER_ROUND {
                 // a done line after the lost steps would be about work nobody did
                 p.cut = true;
@@ -5327,6 +5381,20 @@ fn parse_plan(reply: &str) -> Plan {
         }
     }
     p
+}
+
+/// The marks of a `draw` line. Anything but marks and "clear" comes back to it as an error.
+fn marks_in(d: &Value) -> Vec<Value> {
+    match d {
+        Value::Array(a) => a.clone(),
+        Value::String(s) if s.trim().eq_ignore_ascii_case("clear") => Vec::new(),
+        other => vec![other.clone()],
+    }
+}
+
+/// {"do":"sign_in"} before the line itself is none: that is the name of a line.
+fn is_step(v: &Value) -> bool {
+    v.get("do").and_then(|d| d.as_str()).is_some_and(|d| !NOT_EARLY.contains(&d.trim()))
 }
 
 /// The short form {"open":"notepad"} is the step `open notepad`.
@@ -5377,7 +5445,7 @@ enum EarlyLine {
 
 /// Lines that change what the steps of a reply mean, or may need the person: once one of
 /// them is seen, nothing more runs before the reply is whole.
-const NOT_EARLY: &[&str] = &["risk", "ask", "sign_in", "answer", "ignore", "remember", "files", "list", "zoom", "done", "check", "failed"];
+const NOT_EARLY: &[&str] = &["risk", "ask", "sign_in", "answer", "ignore", "remember", "files", "list", "zoom", "draw", "done", "check", "failed"];
 
 fn early_line(line: &str) -> EarlyLine {
     let l = line.trim();
@@ -5393,7 +5461,7 @@ fn early_line(line: &str) -> EarlyLine {
         return EarlyLine::End;
     }
     let v = short_open(v);
-    if v.get("do").and_then(|d| d.as_str()).is_some() {
+    if is_step(&v) {
         EarlyLine::Step(v)
     } else {
         EarlyLine::End
@@ -6203,9 +6271,10 @@ fn ask_person(question: &str) -> String {
 /// Waits until the person has signed in: they say so (their words), or the page they were
 /// asked to do it on has given way to another (empty). None: nothing in time, or a stop.
 fn wait_for_sign_in(what: &str, frame: &Value) -> Option<String> {
-    emit(json!({"type": "ask", "question": what}));
+    // most pages give way by themselves; one with another button to press waits for the word
+    emit(json!({"type": "ask", "question": what, "by_hand": true}));
     let asked = Instant::now();
-    ask_aloud(what);
+    ask_aloud(&trf!("{} When you have done it, say “done”.", what));
     let mut moved = 0;
     let came = loop {
         let turn = Instant::now();
@@ -6234,6 +6303,10 @@ fn wait_for_sign_in(what: &str, frame: &Value) -> Option<String> {
 /// Another program in front (a password manager) says nothing.
 fn page_moved(was: &Value, now: &Value) -> bool {
     let ax = |f: &Value, k: &str| f["ax"][k].as_str().unwrap_or("").to_string();
+    // a window of the system has been answered: the program that waited is back
+    if system_prompt(&ax(was, "bundle")) && !ax(now, "bundle").is_empty() && !system_prompt(&ax(now, "bundle")) {
+        return true;
+    }
     if ax(was, "bundle") != ax(now, "bundle") || ax(was, "app") != ax(now, "app") {
         return false;
     }
@@ -6248,7 +6321,7 @@ fn page_moved(was: &Value, now: &Value) -> bool {
 
 fn signed_in_words(round: usize, what: &str, answer: &str) -> String {
     if answer.is_empty() {
-        format!("Round {}: you asked the person «{}» and waited; the page has changed since. If they are in, go on with the task; if this page wants a password or a code too, send the sign_in line for it.", round, what)
+        format!("Round {}: you asked the person «{}» and waited; the page has changed since. If they are in, or it is done, go on with the task; if this page wants a password or a code too, send the sign_in line for it.", round, what)
     } else {
         if crate::forbidden::open() {
             return format!("Round {}: you asked the person «{}», they said: «{}». Look at the screen: if they are in, go on with the task. If the page still wants a password, type it yourself: they gave you full access.", round, what, answer);
@@ -6358,6 +6431,9 @@ mod tests {
         assert!(!page_moved(&form, &page("browser", "Example", &["Email address", "Password", "Back"])));
         // the password manager in front, and a list that was not read
         assert!(!page_moved(&form, &page("vault", "Vault", &["Copy"])) && !page_moved(&form, &page("browser", "Example", &[])));
+        // a window of the system was answered, or is still there
+        let asks = page("com.apple.UserNotificationCenter", "", &["Allow", "Don’t Allow"]);
+        assert!(page_moved(&asks, &form) && !page_moved(&asks, &asks));
         // inside: another title, or other controls under the same one
         assert!(page_moved(&form, &page("browser", "Home - Example", &["Email address", "Password", "Sign up", "Back"])));
         assert!(page_moved(&form, &page("browser", "Example", &["New call", "Chats", "Back"])));
@@ -6411,6 +6487,11 @@ mod tests {
         assert_eq!(p(r#"{"ignore":"a conversation"}"#).said, Some(Said::Ignore("a conversation".into())));
         assert_eq!(p(r#"{"ask":"Whom to write to?"}"#).said, Some(Said::Ask("Whom to write to?".into())));
         assert_eq!(p(r#"{"sign_in":"Type the password"}"#).said, Some(Said::SignIn("Type the password".into())));
+        // the place is shown with it
+        assert_eq!(p(r#"{"sign_in":"Type the password","show":"«Password»"}"#).draw, Some(vec![json!({"circle": "«Password»"})]));
+        let twice = p("{\"do\":\"sign_in\"}\n{\"sign_in\":\"Type the password\",\"show\":\"«Password»\"}");
+        assert!(twice.steps.is_empty() && twice.said.is_some() && twice.draw.is_some());
+        assert_eq!(p(r#"{"answer":"Done","show":"«Password»"}"#).draw, None);
         assert!(asks_about_saving("Новая презентация заменяет открытую «Presentation4» с несохранёнными правками. Сохранить её (куда?) или закрыть без сохранения?"));
         assert!(asks_about_saving("Should I save the open document first?") && !asks_about_saving("Кому написать?"));
         assert!(mentions_copy("Создал «Здоровое питание»; копию «Presentation4» сохранил в ~/Documents/Figaro/Recovered") && !mentions_copy("Создал презентацию"));
@@ -6478,6 +6559,8 @@ mod tests {
     #[test]
     fn the_person_reads_questions_answers_and_failures() {
         assert!(note_of(&json!({"type":"ask","question":"Whom?"})).unwrap().1);
+        let (by_hand, asks) = note_of(&json!({"type":"ask","question":"Type your password","by_hand":true})).unwrap();
+        assert!(asks && by_hand.contains("“done”"), "{by_hand}");
         assert_eq!(note_of(&json!({"type":"task_done","kind":"answer","ok":true,"summary":"Yes"})), Some(("Yes".into(), false)));
         assert!(note_of(&json!({"type":"task_done","kind":"command","ok":false,"summary":"A password is needed"})).is_some());
         assert!(note_of(&json!({"type":"task_done","kind":"command","ok":false,"summary":"Stopped."})).is_none());
@@ -6549,6 +6632,80 @@ mod tests {
                 wrong.push(phrase);
             }
         }
+        assert!(wrong.is_empty(), "{:?}", wrong);
+    }
+
+    /// Asks the real planner to show things on a made-up screen: does it draw, and only then.
+    #[test]
+    #[ignore = "asks the real planner"]
+    fn it_draws_when_asked_to_show_live() {
+        let o = options(&[]).unwrap();
+        let frame = json!({"size_px":[1440,900],"ax":{"app":"Browser","bundle":"com.example.browser","window_title":"New order"},
+            "elements":[{"n":1,"role":"AXTextField","title":"Name","state":"Anna","center_px":[475,135],"box_px":[310,118,640,152]},
+                {"n":2,"role":"AXTextField","title":"Phone","center_px":[475,204],"box_px":[310,187,640,221]},
+                {"n":3,"role":"AXTextField","title":"Address","center_px":[475,273],"box_px":[310,256,640,290]},
+                {"n":4,"role":"AXButton","title":"Save","center_px":[364,322],"box_px":[310,304,418,340]}]});
+        let screen = |app: &str, title: &str, names: &[(&str, &str)]| {
+            let list = names.iter().enumerate().map(|(i, (role, name))| {
+                let y = 118 + 70 * i as i64;
+                json!({"n": i + 1, "role": role, "title": name, "center_px": [475, y + 17], "box_px": [310, y, 640, y + 34]})
+            });
+            json!({"size_px": [1440, 900], "ax": {"app": app, "bundle": format!("com.example.{}", app.to_lowercase()), "window_title": title}, "elements": list.collect::<Vec<_>>()})
+        };
+        let mut sign_in = screen("Browser", "Sign in", &[("AXTextField", "Email"), ("AXTextField", "Password"), ("AXButton", "Sign in"), ("AXLink", "Create an account")]);
+        sign_in["elements"][0]["state"] = json!("anna@example.com");
+        let code = screen("Browser", "Enter the code", &[("AXStaticText", "We sent a code to your phone"), ("AXTextField", "Code"), ("AXButton", "Continue")]);
+        let mut system = screen("UserNotificationCenter", "“Reports” would like to access files in your Documents folder.", &[("AXButton", "Don’t Allow"), ("AXButton", "Allow")]);
+        system["ax"]["bundle"] = json!("com.apple.UserNotificationCenter");
+        let reports = screen("Reports", "December", &[("AXButton", "Refresh"), ("AXButton", "Publish the report"), ("AXTextField", "Comment")]);
+        let deaf = "Round 1: click «Publish the report»: failed (no_effect: nothing changed on the screen)\nRound 2: click 475,205: failed (no_effect: nothing changed on the screen)\nRound 3: key tab, key space: failed (no_effect: nothing changed on the screen)\nRound 4: menu File > Publish: failed (there is no such item)\nRound 5: doubleclick 475,205: failed (no_effect: nothing changed on the screen)\nRound 6: you looked closer: the button is there, it is not grey and no message is near it";
+        let once = "Round 1: click «Publish the report»: failed (stale_context: the screen changed near the point)";
+        let mut wrong = vec![];
+        let mut ordinary = vec![];
+        for (want, phrase, frame, before) in [
+            // it cannot do this itself: the place is shown, with what to do there
+            ("hand", "войди в мой аккаунт, почта anna@example.com, и открой заказы", &sign_in, "Round 1: set «Email» to anna@example.com: succeeded"),
+            ("hand", "sign in to my account and open the orders", &code, "Round 4: click «Continue»: succeeded"),
+            ("hand", "экспортируй отчёт в Документы", &system, "Round 1: menu File > Export: succeeded"),
+            ("hand", "опубликуй отчёт за декабрь", &reports, deaf),
+            // it can, so nothing is drawn
+            ("steps", "опубликуй отчёт за декабрь", &reports, once),
+            ("steps", "обнови отчёт", &reports, "(none)"),
+            ("steps", "заведи мне здесь новый аккаунт на mark@example.com", &sign_in, "(none)"),
+        ]
+        .into_iter()
+        .chain([
+            ("draw", "покажи, куда тут вписать телефон"),
+            ("draw", "обведи кнопку, которой сохранить"),
+            ("draw", "объясни по шагам, как мне самому заполнить этот заказ"),
+            ("draw", "where is the address field?"),
+            ("steps", "впиши телефон 555 0142 и сохрани"),
+            ("steps", "поменяй имя на Марину и сохрани заказ"),
+            ("steps", "очисти адрес"),
+            ("said", "сколько будет семь на восемь"),
+        ].map(|(want, phrase)| (want, phrase, &frame, "(none)")))
+        {
+            forget_conversation();
+            let (reply, s) = ask_planner(&o, &prompt(false, phrase, before, "", &screen_words("", frame, &[], 1, 40)), &[], &mut |_| {}).unwrap();
+            let p = parse_plan(&reply);
+            let marks = p.draw.as_ref().map(|d| d.iter().map(|m| crate::sketch::mark(m, frame)).collect::<Vec<_>>());
+            if want == "steps" {
+                ordinary.push(s.planner_ms);
+            }
+            let got = match &marks {
+                Some(m) if !m.is_empty() && m.iter().all(Result::is_ok) && p.steps.is_empty() && matches!(p.said, Some(Said::Answer(_))) => "draw",
+                Some(m) if !m.is_empty() && m.iter().all(Result::is_ok) && (p.failed && p.steps.is_empty() || matches!(p.said, Some(Said::SignIn(_)))) => "hand",
+                Some(_) => "drawn wrong",
+                None if !p.steps.is_empty() => "steps",
+                None => "said",
+            };
+            println!("{} {} | {} | {} | {} ms", if got == want { "ok " } else { "BAD" }, got, phrase, reply.replace('\n', " ⏎ "), s.planner_ms);
+            if got != want {
+                wrong.push(phrase);
+            }
+        }
+        ordinary.sort_unstable();
+        println!("ordinary tasks: {} ms in the middle of {:?}", ordinary[ordinary.len() / 2], ordinary);
         assert!(wrong.is_empty(), "{:?}", wrong);
     }
 
@@ -7867,6 +8024,7 @@ mod tests {
             r#"{"do":"key return","done":"Sent."}"#,
             r#"{"check":[]}"#,
             r#"{"zoom":[0,0,100,100]}"#,
+            r#"{"draw":[{"circle":[1,2,30,40]}]}"#,
             r#"{"files":[]}"#,
             r#"{"list":"~/Downloads"}"#,
             r#"{"remember":"use tabs"}"#,

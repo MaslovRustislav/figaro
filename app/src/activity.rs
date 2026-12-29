@@ -452,6 +452,8 @@ impl Activity {
                 self.stopped = Some((s("why"), Instant::now()));
                 self.set_phase(Phase::Paused);
             }
+            // an agent outside a task drew its answer: nobody is at work
+            "answered" => self.set_phase(Phase::Idle),
             // it was on its way when the person said stop
             "request_done" if self.stopped.is_some() => {
                 if let Some(r) = self.runs.last_mut() {
