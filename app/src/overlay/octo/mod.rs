@@ -13,8 +13,10 @@ mod dx;
 pub mod mac;
 #[cfg(target_os = "macos")]
 mod metal;
+pub mod hat;
 pub mod paint;
 pub mod sim;
+pub mod snow;
 mod sound;
 pub mod think;
 #[cfg(target_os = "windows")]
@@ -24,6 +26,7 @@ pub mod win;
 use super::dots::Dots;
 use crate::activity::{Activity, Hears, Phase};
 use crate::tr;
+use crate::engine::prefs::EnginePrefs;
 use crate::engine::protocol::{How, ShowAct};
 use crate::engine::Rect;
 #[cfg(target_os = "windows")]
@@ -36,6 +39,7 @@ use paint::{Paint, View};
 use sim::{Act, Input, Octopus, Point};
 use think::{Thought, THOUGHTS};
 use sound::Sounds;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How wide it sits in the pictures, in points.
@@ -52,6 +56,21 @@ const PRESSED: Duration = Duration::from_millis(700);
 
 /// The colours offered; the first is its own.
 pub const COLORS: [u32; 6] = [0x5FD9B6, 0xFF7F62, 0x8F7BFF, 0x4AA8FF, 0xFFC145, 0x00873B];
+
+pub const SNOW: Duration = Duration::from_millis((snow::LASTS * 1000.0) as u64);
+static SNOWS: AtomicBool = AtomicBool::new(false);
+
+pub fn festive((day, month): (i32, usize)) -> bool {
+    month == 11 && day >= 15 || month == 0 && day <= 14
+}
+
+pub fn snows() -> bool {
+    SNOWS.load(Ordering::Relaxed)
+}
+
+pub fn no_snow() {
+    SNOWS.store(false, Ordering::Relaxed);
+}
 
 /// What the agent does, for a character to play.
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +92,7 @@ pub struct Step {
     /// Its words are to be read whatever it does.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub says: bool,
+    pub snow: Option<Instant>,
 }
 
 /// It thinks this long, in seconds, before it says so.
@@ -107,7 +127,7 @@ impl Step {
         };
         // the same as `Yields`: the one at work comes out only to act
         let other = work.out;
-        Step { act, nth: 0, at: None, click: None, side: false, how: None, voice, called: if act == Act::Praise { !work.out } else { !other && (!work.busy || matches!(act, Act::Listen | Act::Think)) }, says: true }
+        Step { act, nth: 0, at: None, click: None, side: false, how: None, voice, called: if act == Act::Praise { !work.out } else { !other && (!work.busy || matches!(act, Act::Listen | Act::Think)) }, says: true, snow: None }
     }
 
     /// Is there work to show? A look at the screen alone, with no task and nothing done, is none.
@@ -120,7 +140,7 @@ impl Step {
             _ if a.tasks > 0 || a.leaves.is_some() => true,
             Phase::Working => true,
             Phase::Looking | Phase::Thinking => a.acted && just(QUIET),
-            Phase::Done => just(super::DONE_HOLD),
+            Phase::Done => just(super::done_hold(a)),
             Phase::Error => just(super::ERROR_HOLD),
             Phase::Paused => just(super::STOPPED_HOLD),
         }
@@ -161,12 +181,12 @@ impl Step {
                 Some(d) => Act::Work(d.files),
                 None => shown.map_or(Act::Think, of),
             },
-            Phase::Done if a.phase_since.elapsed() < super::DONE_HOLD => Act::Done,
+            Phase::Done if a.phase_since.elapsed() < super::done_hold(a) => Act::Done,
             Phase::Error if a.phase_since.elapsed() < super::ERROR_HOLD => Act::Error,
             Phase::Paused => Act::Pause,
             _ => Act::Rest,
         };
-        Step { act, nth: a.shown.as_ref().map_or(0, |s| s.nth), at: super::away(a), click: a.last_click, voice: speech.map_or(0.0, |s| s.level), side: a.shown.as_ref().is_some_and(|s| matches!(s.act, ShowAct::Move | ShowAct::Drag)), how: a.shown.as_ref().and_then(|s| s.how), called: Step::wanted(a), says: act == Act::Praise }
+        Step { act, nth: a.shown.as_ref().map_or(0, |s| s.nth), at: super::away(a), click: a.last_click, voice: speech.map_or(0.0, |s| s.level), side: a.shown.as_ref().is_some_and(|s| matches!(s.act, ShowAct::Move | ShowAct::Drag)), how: a.shown.as_ref().and_then(|s| s.how), called: Step::wanted(a), says: act == Act::Praise, snow: a.fulfilled() }
     }
 }
 
@@ -223,7 +243,7 @@ impl Teller {
             (_, _, Some((trouble, _))) if !work.done => (if *trouble { Act::Error } else { Act::Halt }, None),
             _ => return None,
         };
-        Some(Step { act, nth: 0, at, click: None, side: false, how: None, voice: f32::from(u8::from(talks)), called: true, says: false })
+        Some(Step { act, nth: 0, at, click: None, side: false, how: None, voice: f32::from(u8::from(talks)), called: true, says: false, snow: work.fulfilled })
     }
 
     /// The same one hears the person, where it is.
@@ -289,6 +309,7 @@ struct Play {
     size: f64,
     paint: Paint,
     sounds: Option<Sounds>,
+    winter: bool,
     body: Option<Octopus>,
     click: Option<Instant>,
     presses: u32,
@@ -301,7 +322,7 @@ struct Play {
 
 impl Play {
     fn new(size: f64) -> Play {
-        Play { size, paint: Paint::of(COLORS[0]), sounds: None, body: None, click: None, presses: 0, before: Instant::now(), fade: 0.0, stroke: Stroke::default(), misses: Vec::new() }
+        Play { size, paint: Paint::of(COLORS[0]), sounds: None, winter: false, body: None, click: None, presses: 0, before: Instant::now(), fade: 0.0, stroke: Stroke::default(), misses: Vec::new() }
     }
 
     /// How wide the window is: an arm at its longest is inside.
@@ -309,8 +330,10 @@ impl Play {
         (2.0 * sim::ROOM * self.size / 4.4).ceil()
     }
 
-    fn set(&mut self, color: u32, sounds: bool) {
-        self.paint = Paint::of(color);
+    fn set(&mut self, prefs: &EnginePrefs) {
+        let sounds = prefs.cursor_sounds;
+        self.paint = Paint::of(prefs.color());
+        self.winter = prefs.winter();
         if sounds != self.sounds.is_some() {
             self.sounds = sounds.then(Sounds::new);
         }
@@ -356,7 +379,7 @@ impl Play {
         }
         let petted = free && self.body.as_ref().is_some_and(|b| self.stroke.next(n.pointer, b.pos, size / 4.4, now));
         let act = if petted { Act::Pet } else { act };
-        let input = Input { act, goal, near: at, nth, side, presses: self.presses, how, screen: (s.x0, s.y0, s.x1, s.y1), voice, calm: n.calm };
+        let input = Input { act, goal, near: at, nth, side, presses: self.presses, how, screen: (s.x0, s.y0, s.x1, s.y1), voice, calm: n.calm, snow: n.step.snow.map(|t| t.elapsed().as_secs_f32()) };
         let body = self.body.get_or_insert_with(|| {
             if let Some(p) = n.from {
                 return Octopus::new(p, size);
@@ -369,6 +392,14 @@ impl Play {
         });
         if new {
             body.vary(chance());
+        }
+        if body.hat.is_some() != self.winter {
+            body.hat = self.winter.then(hat::Hat::new);
+        }
+        if self.winter {
+            SNOWS.store(!n.calm, Ordering::Relaxed);
+        } else {
+            no_snow();
         }
         body.step(dt, &input);
         if let Some(g) = goal.filter(|_| pressed && self.misses.len() < 100) {
@@ -476,7 +507,7 @@ fn pose(color: u32, how: Option<How>, thought: Option<Thought>, before: Act, act
     let mut o = Octopus::new(body, SIZE);
     let aims = matches!(act, Act::Aim | Act::Type | Act::Drag | Act::Wait) && at != (0.0, 0.0);
     let wide = (-1e4, -1e4, 1e4, 1e4);
-    let mut i = Input { act: before, goal: None, near: None, nth: 0, side: false, presses: 0, how: None, screen: wide, voice: 0.0, calm: false };
+    let mut i = Input { act: before, goal: None, near: None, nth: 0, side: false, presses: 0, how: None, screen: wide, voice: 0.0, calm: false, snow: None };
     (0..60).for_each(|_| o.step(1.0 / 60.0, &i));
     (i.act, i.goal, i.voice) = (act, aims.then_some(at), 0.5);
     if let Some(thought) = thought {
@@ -510,10 +541,11 @@ impl Small {
     const WIDE: f64 = 44.0;
 
     /// None: this computer cannot draw it, and the words are there alone.
-    pub fn new(color: u32) -> Option<Small> {
+    pub fn new(color: u32, winter: bool) -> Option<Small> {
         let painter = Painter::new().map_err(|e| eprintln!("The octopus cannot be drawn: {}", e)).ok()?;
         // its arms lie a little lower than its middle
-        let body = Octopus::new((Small::SEAT.0, Small::SEAT.1 - 0.7 * Small::WIDE / 4.4), Small::WIDE);
+        let mut body = Octopus::new((Small::SEAT.0, Small::SEAT.1 - 0.7 * Small::WIDE / 4.4), Small::WIDE);
+        body.hat = winter.then(hat::Hat::new);
         Some(Small { painter, body, color, was: None })
     }
 
@@ -539,7 +571,7 @@ impl Small {
             Dots::Problem => Act::Missed,
         };
         let far = (-1e4, -1e4, 1e4, 1e4);
-        self.body.step(dt, &Input { act, goal: None, near: None, nth: 0, side: false, presses: 0, how: None, screen: far, voice, calm });
+        self.body.step(dt, &Input { act, goal: None, near: None, nth: 0, side: false, presses: 0, how: None, screen: far, voice, calm, snow: None });
         // it is not heard here
         self.body.sounds.clear();
     }
@@ -550,7 +582,7 @@ impl Small {
 
     /// For the pictures: as it is after a while of the same.
     pub fn still(look: Dots, scale: f64) -> Option<(usize, usize, Vec<u8>)> {
-        let mut s = Small::new(COLORS[0])?;
+        let mut s = Small::new(COLORS[0], false)?;
         (0..60).for_each(|_| s.step(Dots::Ready, 0.0, false, 1.0 / 60.0));
         (0..70).for_each(|_| s.step(look, 0.6, false, 1.0 / 60.0));
         s.picture(scale)
@@ -877,7 +909,7 @@ mod tests {
     #[test]
     fn it_reaches_only_to_press_and_to_type() {
         let mut p = Play::new(SIZE);
-        let step = |act| Step { act, nth: 0, at: Some((700.0, 300.0)), click: None, side: false, how: None, voice: 0.0, called: true, says: false };
+        let step = |act| Step { act, nth: 0, at: Some((700.0, 300.0)), click: None, side: false, how: None, voice: 0.0, called: true, says: false, snow: None };
         let near = |p: &Play| p.body.as_ref().unwrap().miss((700.0, 300.0));
         for _ in 0..90 {
             p.next(at(step(Act::Aim)));
@@ -893,7 +925,7 @@ mod tests {
 
     #[test]
     fn its_own_hand_does_not_stroke_it() {
-        let step = |act| Step { act, nth: 0, at: None, click: None, side: false, how: None, voice: 0.0, called: true, says: false };
+        let step = |act| Step { act, nth: 0, at: None, click: None, side: false, how: None, voice: 0.0, called: true, says: false, snow: None };
         // the pointer goes to and fro over its head at `act`, then rests: is it glad?
         let glad = |act| {
             let mut p = Play::new(SIZE);
@@ -911,7 +943,7 @@ mod tests {
     #[test]
     fn a_press_is_played_once_and_an_old_one_never() {
         let mut p = Play::new(SIZE);
-        let step = |click| Step { act: Act::Think, nth: 0, at: None, click, side: false, how: None, voice: 0.0, called: true, says: false };
+        let step = |click| Step { act: Act::Think, nth: 0, at: None, click, side: false, how: None, voice: 0.0, called: true, says: false, snow: None };
         p.next(at(step(Instant::now().checked_sub(Duration::from_secs(5)))));
         assert_eq!(p.presses, 0);
         let click = Some(Instant::now());
@@ -923,7 +955,7 @@ mod tests {
     #[test]
     fn nothing_is_drawn_outside_of_its_bounds() {
         let mut o = Octopus::new((400.0, 400.0), SIZE);
-        let mut i = Input { act: Act::Aim, goal: Some((520.0, 330.0)), near: None, nth: 0, side: false, presses: 0, how: None, screen: (0.0, 0.0, 800.0, 800.0), voice: 0.0, calm: false };
+        let mut i = Input { act: Act::Aim, goal: Some((520.0, 330.0)), near: None, nth: 0, side: false, presses: 0, how: None, screen: (0.0, 0.0, 800.0, 800.0), voice: 0.0, calm: false, snow: None };
         for act in [Act::Aim, Act::Type, Act::Scroll(true), Act::Wait, Act::Halt, Act::Error, Act::Pause] {
             i.act = act;
             (0..40).for_each(|_| o.step(1.0 / 60.0, &i));
@@ -934,6 +966,37 @@ mod tests {
             }
             assert!(w * h < 800.0 * 800.0 / 3.0, "{:?}: {} x {}", act, w, h);
         }
+        o.hat = Some(hat::Hat::new());
+        i.act = Act::Think;
+        (0..40).for_each(|_| o.step(1.0 / 60.0, &i));
+        o.think_of(Thought::Peel);
+        for _ in 0..8 {
+            (0..60).for_each(|_| o.step(1.0 / 60.0, &i));
+            let (b, _) = paint::scene(&o, &Paint::of(COLORS[0]), View { left: 0.0, top: 0.0, scale: 1.0 }, 800.0, 800.0);
+            let [x, y, w, h] = paint::bounds(&b).map(f64::from);
+            for p in o.hat.unwrap().drawn().map(|l| (o.on_screen([l[0], l[1], l[2]]), f64::from(l[3]) * o.unit())) {
+                assert!(p.0.0 - p.1 > x && p.0.0 + p.1 < x + w && p.0.1 - p.1 > y && p.0.1 + p.1 < y + h, "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_is_festive_from_the_middle_of_december() {
+        assert!([(15, 11), (31, 11), (1, 0), (14, 0)].into_iter().all(festive));
+        assert!(![(14, 11), (15, 0), (20, 10), (1, 1), (20, 5)].into_iter().any(festive));
+    }
+
+    #[test]
+    fn it_snows_after_a_task_and_not_after_a_step() {
+        let ran = r#"{"type":"request_done","cmd":"run","token":1}"#;
+        assert!(Step::of(&told(&[RUN, ran])).snow.is_none());
+        assert!(Step::of(&told(&[TASK, RUN, ran])).snow.is_none());
+        let over = told(&[TASK, RUN, ran, r#"{"type":"task","on":false,"well":true}"#]);
+        assert!(Step::of(&over).snow.is_some() && super::super::work(&over).fulfilled.is_some());
+        assert!(Step::of(&told(&[TASK, RUN, ran, r#"{"type":"task","on":false,"well":false}"#])).snow.is_none());
+        let mut again = over;
+        again.apply(&serde_json::from_str(TASK).unwrap());
+        assert!(Step::of(&again).snow.is_none(), "a new task ends it");
     }
 
     #[test]

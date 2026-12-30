@@ -6,7 +6,9 @@
 //! space, in units of `unit()` points, with the second axis up and the third to the viewer.
 
 use crate::engine::protocol::How;
-use super::think::{Muse, Thought, LASTS, THOUGHTS};
+use super::hat::{Hat, Head};
+use super::snow::{self, Snow};
+use super::think::{Muse, Thought, THOUGHTS};
 use crate::overlay::flight;
 use std::f32::consts::{PI, TAU};
 
@@ -101,6 +103,7 @@ pub struct Input {
     pub voice: f32,
     /// The person asked the system for less motion.
     pub calm: bool,
+    pub snow: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +240,9 @@ pub struct Octopus {
     beat: u32,
     thought: Thought,
     mused: Option<f32>,
+    pub hat: Option<Hat>,
+    snowed: Option<(f32, Point)>,
+    clears: f32,
     pub sparks: Vec<Spark>,
     pub sounds: Vec<Sound>,
     seed: u32,
@@ -288,7 +294,7 @@ fn lean(tx: f32, tz: f32, yaw: f32) -> M3 {
 }
 
 /// A place on the screen `x` right and `y` up of the body, `d` nearer to the viewer.
-fn plane(x: f32, y: f32, d: f32) -> V3 {
+pub fn plane(x: f32, y: f32, d: f32) -> V3 {
     [x, y * CAM.0 + d * CAM.1, -y * CAM.1 + d * CAM.0]
 }
 
@@ -343,6 +349,9 @@ impl Octopus {
             beat: 0,
             thought: Thought::Wiggle,
             mused: None,
+            hat: None,
+            snowed: None,
+            clears: 1.0,
             sparks: Vec::new(),
             sounds: Vec::new(),
             seed: 0x9E37_79B9,
@@ -411,7 +420,7 @@ impl Octopus {
 
     /// Is it doing something, and not only sitting there?
     pub fn quick(&self) -> bool {
-        self.flight.is_some() || !matches!(self.act, Act::Rest | Act::Think | Act::Wait | Act::Halt | Act::Tell | Act::Pause)
+        self.flight.is_some() || self.snowed.is_some() || !matches!(self.act, Act::Rest | Act::Think | Act::Wait | Act::Halt | Act::Tell | Act::Pause)
     }
 
     fn rnd(&mut self) -> f32 {
@@ -428,7 +437,8 @@ impl Octopus {
     }
 
     fn turned(&self) -> M3 {
-        lean(self.tilt[0].now + self.roll, self.tilt[1].now, self.yaw.now + self.turn)
+        let (shake, rock) = self.shakes();
+        lean(self.tilt[0].now + self.roll, self.tilt[1].now + rock, self.yaw.now + self.turn + shake)
     }
 
     /// Would it hide this place?
@@ -882,8 +892,8 @@ impl Octopus {
     }
 
     fn think(&mut self, calm: bool) {
-        if self.mused.is_none_or(|from| self.t - from >= LASTS) {
-            let others = THOUGHTS.into_iter().filter(|t| *t != self.thought).collect::<Vec<_>>();
+        if self.mused.is_none_or(|from| self.t - from >= self.thought.lasts()) {
+            let others = THOUGHTS.into_iter().chain(self.hat.is_some().then_some(Thought::Peel)).filter(|t| *t != self.thought).collect::<Vec<_>>();
             let next = others[(self.rnd() * others.len() as f32) as usize % others.len()];
             self.think_of(if calm { Thought::Wiggle } else { next });
         }
@@ -892,7 +902,7 @@ impl Octopus {
         self.pose = Pose::Thinks(muse.thought);
         (self.tilt[0].to, self.tilt[1].to) = (b.lean[0], b.lean[1]);
         (self.yaw.to, self.lift.to) = (b.yaw, b.lift);
-        (self.mouth.to, self.lid.to) = (0.0, b.lid);
+        (self.mouth.to, self.lid.to) = (b.mouth, b.lid);
     }
 
     /// A horn of its own, once: the person looks elsewhere.
@@ -1002,7 +1012,8 @@ impl Octopus {
         if self.blink < -0.13 {
             self.blink = 1.8 + 3.0 * self.rnd();
         }
-        let lid = if self.blink < 0.0 { 1.0 } else { self.lid.to };
+        let shut = self.snowed.is_some_and(|(age, _)| snow::shake(age) > 0.05);
+        let lid = if self.blink < 0.0 || shut { 1.0 } else { self.lid.to };
         self.lid.now += (lid - self.lid.now) * e(38.0);
         let at = match (i.goal, &self.flight) {
             (Some(g), _) => self.units(g),
@@ -1057,6 +1068,54 @@ impl Octopus {
             t[2] = mix(t[2], f32::from(u8::from(holds)), e(18.0));
             t[3] = long;
         }
+        self.wear(dt, gone);
+        self.weather(dt, i);
+    }
+
+    fn weather(&mut self, dt: f32, i: &Input) {
+        match (i.snow.filter(|age| self.hat.is_some() && !i.calm && *age < snow::LASTS), self.snowed) {
+            (Some(age), was) => (self.snowed, self.clears) = (Some((age, was.map_or(self.pos, |w| w.1))), 1.0),
+            (None, Some((age, at))) => {
+                self.clears -= dt * 3.0;
+                self.snowed = (self.clears > 0.0).then_some((age + dt, at));
+            }
+            _ => {}
+        }
+    }
+
+    fn shakes(&self) -> (f32, f32) {
+        self.snowed.map_or((0.0, 0.0), |(t, _)| {
+            let much = snow::shake(t) * self.clears;
+            (0.62 * much * (t * 38.0).sin(), 0.16 * much * (t * 38.0 + 1.1).sin())
+        })
+    }
+
+    pub fn snow(&self) -> Option<(Snow, Point)> {
+        self.snowed.map(|(age, at)| (Snow { age, shown: self.clears * snow::fades(age) }, at))
+    }
+
+    pub fn white(&self) -> f32 {
+        self.snowed.map_or(0.0, |(age, _)| snow::white(age) * self.clears)
+    }
+
+    fn wear(&mut self, dt: f32, gone: (f32, f32)) {
+        let Some(mut hat) = self.hat.take() else { return };
+        let (shake, rock) = self.shakes();
+        let m = lean(self.tilt[0].now, self.tilt[1].now + rock, self.yaw.now + self.turn + shake);
+        let (s, w) = (self.squash.now, self.squash.now.sqrt());
+        let y = (mix(1.16, 0.45, self.ball.now) + 0.5) * s - 0.5;
+        let d = mul(&m, [0.0, y, 0.0]);
+        let head = Head {
+            up: mul(&m, [0.0, 1.0, 0.0]),
+            right: mul(&m, [1.0, 0.0, 0.0]),
+            front: mul(&m, [0.0, 0.0, 1.0]),
+            middle: [d[0], d[1] + PIVOT + self.lift.now, d[2]],
+            wide: 1.0 / w,
+            gone: [gone.0, -gone.1 * CAM.0, gone.1 * CAM.1],
+        };
+        let thought = self.muse().filter(|_| self.act == Act::Think && self.flight.is_none()).map(|m| (m.thought, m.age));
+        hat.step(dt, thought, &head);
+        self.hat = Some(hat);
     }
 
     /// Where the place `s` (0 at the body, 1 at the tip) of an arm should be.
@@ -1161,12 +1220,13 @@ impl Octopus {
 
 #[cfg(test)]
 mod tests {
+    use super::super::think::LASTS;
     use super::*;
 
     const SCREEN: (f64, f64, f64, f64) = (0.0, 25.0, 1440.0, 900.0);
 
     fn told(act: Act, goal: Option<Point>, presses: u32) -> Input {
-        Input { act, goal, near: None, nth: 0, side: act == Act::Drag, presses, how: None, screen: SCREEN, voice: 0.0, calm: false }
+        Input { act, goal, near: None, nth: 0, side: act == Act::Drag, presses, how: None, screen: SCREEN, voice: 0.0, calm: false, snow: None }
     }
 
     fn run(o: &mut Octopus, i: &Input, s: f32) {
@@ -1350,6 +1410,77 @@ mod tests {
             run(&mut o, &told(Act::Rest, None, 0), 0.8);
             assert!(o.pose == Pose::Sit && o.lift.now.abs() < 0.01 && o.mouth.now < 0.01 && o.tilt.iter().all(|t| t.now.abs() < 0.01), "{:?}", thought);
         }
+    }
+
+    #[test]
+    fn only_with_the_hat_on_it_peels_an_orange() {
+        let peels = |hat: bool| {
+            let mut o = Octopus::new((800.0, 500.0), 92.0);
+            o.hat = hat.then(Hat::new);
+            (0..40).any(|_| {
+                run(&mut o, &told(Act::Think, None, 0), 1.0);
+                run(&mut o, &told(Act::Rest, None, 0), 0.1);
+                o.thought == Thought::Peel
+            })
+        };
+        assert!(peels(true) && !peels(false));
+        let mut o = Octopus::new((800.0, 500.0), 92.0);
+        o.hat = Some(Hat::new());
+        run(&mut o, &told(Act::Think, None, 0), 0.7);
+        o.think_of(Thought::Peel);
+        run(&mut o, &told(Act::Think, None, 0), 8.0);
+        assert_eq!(o.thought, Thought::Peel);
+        run(&mut o, &told(Act::Think, None, 0), 1.0);
+        assert!(o.thought != Thought::Peel);
+        run(&mut o, &told(Act::Rest, None, 0), 0.8);
+        assert!(o.look().busy.is_none() && o.mouth.now < 0.01);
+    }
+
+    #[test]
+    fn the_hat_stays_on_the_head() {
+        let mut o = Octopus::new((800.0, 500.0), 92.0);
+        o.hat = Some(Hat::new());
+        for (n, act) in [Act::Think, Act::Aim, Act::Type, Act::Scroll(true), Act::Key, Act::Drag, Act::Done, Act::Error, Act::Pause, Act::Praise].into_iter().enumerate() {
+            let goal = matches!(act, Act::Aim | Act::Type | Act::Drag).then_some((200.0 + n as f64 * 90.0, 300.0));
+            for _ in 0..90 {
+                o.step(1.0 / 60.0, &told(act, goal, 0));
+                let hat = o.hat.unwrap();
+                let links = hat.drawn();
+                assert!(links.iter().flatten().all(|v| v.is_finite()), "{act:?}");
+                assert!(links.windows(2).all(|w| (0..3).map(|k| (w[0][k] - w[1][k]).powi(2)).sum::<f32>().sqrt() < 0.6), "{act:?}: it is torn");
+                assert!((0..3).map(|k| (links[0][k] - hat.brim[k]).powi(2)).sum::<f32>().sqrt() < 0.3, "{act:?}: it flew off");
+            }
+        }
+    }
+
+    #[test]
+    fn it_snows_on_the_hat_and_a_new_task_ends_it() {
+        let snowy = |o: &mut Octopus, act, from: f32, to: f32, calm| {
+            for n in (from * 60.0) as usize..(to * 60.0) as usize {
+                o.step(1.0 / 60.0, &Input { snow: Some(n as f32 / 60.0), calm, ..told(act, None, 0) });
+            }
+        };
+        let new = |hat: bool| {
+            let mut o = Octopus::new((800.0, 500.0), 92.0);
+            o.hat = hat.then(Hat::new);
+            o
+        };
+        for (hat, calm) in [(false, false), (true, true)] {
+            let mut o = new(hat);
+            snowy(&mut o, Act::Done, 0.0, 3.0, calm);
+            assert!(o.snow().is_none() && o.white() == 0.0);
+        }
+        let mut o = new(true);
+        snowy(&mut o, Act::Done, 0.0, 3.0, false);
+        assert!(o.snow().is_some() && o.white() > 0.5);
+        let mut other = new(true);
+        snowy(&mut other, Act::Tell, 3.0, 3.1, false);
+        assert!((other.white() - o.white()).abs() < 0.05, "the one that tells goes on with it");
+        run(&mut o, &told(Act::Aim, Some((870.0, 520.0)), 0), 0.4);
+        assert!(o.snow().is_none() && o.white() == 0.0);
+        snowy(&mut other, Act::Tell, 3.1, snow::LASTS + 0.1, false);
+        run(&mut other, &told(Act::Rest, None, 0), 0.4);
+        assert!(other.snow().is_none());
     }
 
     #[test]
