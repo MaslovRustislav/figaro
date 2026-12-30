@@ -1586,7 +1586,7 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
         }
     }
     // "quit Calculator": the app itself asks about unsaved work
-    if let Some(a) = crate::launch::quick_quit(task).filter(|_| !went_on && !crate::compare::on()) {
+    if let Some(a) = crate::launch::quick_quit(task).filter(|_| BACKGROUND.get().is_none() && !went_on && !crate::compare::on()) {
         let summary = crate::launch::quit(&a);
         remember(task, true, &summary);
         emit(json!({"type": "quick", "target": a.name, "ok": true}));
@@ -1597,7 +1597,7 @@ fn rounds_of(o: &Options, task: &str, left: Option<Left>) -> bool {
     #[cfg(target_os = "macos")]
     own_tab(|_| false);
     // "open Calculator", "open youtube": one `open`, no model
-    if let Some(t) = crate::launch::quick(task).filter(|_| !went_on && !crate::compare::on()) {
+    if let Some(t) = crate::launch::quick(task).filter(|_| BACKGROUND.get().is_none() && !went_on && !crate::compare::on()) {
         #[cfg(target_os = "macos")]
         let shown = matches!(&t, crate::launch::Target::Url(url, _) if shown_already(&t, url));
         #[cfg(not(target_os = "macos"))]
@@ -3238,6 +3238,13 @@ fn work_on_files(files: &crate::files::Files, plan: &Plan, own_words: &[String],
 static IN_FRONT: AtomicBool = AtomicBool::new(false);
 const AFTER_OPEN: &str = "not run: the screen changed after open; decide again on the fresh screen";
 
+fn unless_behind(app: Option<&str>, open: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    match app {
+        Some(app) => Err(format!("Not opened: you work in one window of {} in the background, and this would come in front of the person. Do what can be done in that window, and say in the done line what is left.", app)),
+        None => open(),
+    }
+}
+
 /// The planner's steps: `open …` runs here, the rest through the engine. A step
 /// after an `open` was decided on a screen that is gone: see `go_on_after_open`.
 fn execute(steps: &[Value], frame_id: Option<u64>) -> Result<Vec<Value>, String> {
@@ -3283,9 +3290,10 @@ fn execute(steps: &[Value], frame_id: Option<u64>) -> Result<Vec<Value>, String>
     }
     IN_FRONT.store(false, Ordering::SeqCst);
     let what = steps[k].get("do").and_then(|d| d.as_str()).unwrap_or("").trim_start()[5..].trim().to_string();
-    let shown = Does::begin("open", trf!("Opening “{}”", opened_word(&what)));
-    let r = crate::compare::open(&what).unwrap_or_else(|| open_target(&what, steps[k]["fresh"] == true));
-    drop(shown);
+    let r = unless_behind(BACKGROUND.get().map(|(app, _)| app.as_str()), || {
+        let _shown = Does::begin("open", trf!("Opening “{}”", opened_word(&what)));
+        crate::compare::open(&what).unwrap_or_else(|| open_target(&what, steps[k]["fresh"] == true))
+    });
     let mut res = json!({"type": "result", "step": k + 1, "command": format!("open {}", what)});
     match r {
         Ok(said) => {
@@ -8062,6 +8070,19 @@ mod tests {
         assert!(l.feed("{\"done\":\"ok\"}").is_empty());
         assert_eq!(l.finish().as_deref(), Some("{\"done\":\"ok\"}"));
         assert_eq!(l.finish(), None);
+    }
+
+    #[test]
+    fn nothing_is_opened_from_the_background() {
+        let opened = std::cell::Cell::new(false);
+        let open = || {
+            opened.set(true);
+            Ok("Opened.".to_string())
+        };
+        let refused = unless_behind(Some("TextEdit"), open).unwrap_err();
+        assert!(refused.contains("TextEdit") && !opened.get());
+        assert_eq!(unless_behind(None, open), Ok("Opened.".to_string()));
+        assert!(opened.get());
     }
 
     #[test]

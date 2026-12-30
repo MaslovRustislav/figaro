@@ -97,7 +97,7 @@ fn combo(names: &[String]) -> Result<Combo, String> {
         return Ok(Combo::SelectAll);
     }
     if ["c", "x", "v"].iter().any(|k| is(k)) {
-        return Err("The clipboard is the person's while they work: type the text instead of pasting it.".into());
+        return Err(macos::CLIPBOARD.into());
     }
     Ok(Combo::Menu(names.join("+")))
 }
@@ -160,6 +160,7 @@ impl WindowHands {
     }
 
     fn click(&self, w: &Window, button: Button, count: u32, pt: (f64, f64)) -> Result<(), ExecError> {
+        self.ax.spares_clipboard(pt).map_err(failed)?;
         if button == Button::Left && count == 1 && self.ax.click_here(pt).map_err(failed)? {
             return Ok(());
         }
@@ -205,7 +206,7 @@ impl WindowHands {
             }
             Combo::Menu(keys) => {
                 let path = macos::menu_keys_of(pid, &keys).ok_or_else(|| failed(format!("{} does not reach a window in the background.", keys)))?;
-                macos::menu_of(pid, &path).map(|_| ()).map_err(failed)
+                macos::menu_of(pid, &path, false).map(|_| ()).map_err(failed)
             }
         }
     }
@@ -272,6 +273,7 @@ impl Actuator for WindowHands {
         if self.dry_run {
             return Ok(());
         }
+        self.ax.spares_clipboard(pt).map_err(failed)?;
         self.ax.press_here(pt, role).map_err(failed)
     }
     fn set(&mut self, pt: (f64, f64), to: To) -> Result<Option<String>, ExecError> {
@@ -287,7 +289,7 @@ impl Actuator for WindowHands {
             return Ok(format!("pressed «{}»", path.join(" > ")));
         }
         self.ax.takes_keys().map_err(failed)?;
-        macos::menu_of(w.pid, path).map_err(failed)
+        macos::menu_of(w.pid, path, false).map_err(failed)
     }
 }
 
